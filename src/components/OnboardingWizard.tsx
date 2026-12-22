@@ -1,416 +1,302 @@
 // ============================================================
-// OmniWealth – OnboardingWizard.tsx
-// Animated 4-step first-time setup flow.
-//
-// Steps:
-//   0 – Welcome
-//   1 – Monthly income (salary in IDR)
-//   2 – Bank account setup (name + initial balance)
-//   3 – Done / CTA
-//
-// On completion → calls useAppStore.completeOnboarding()
-// which seeds useFiatStore and sets isFirstTimeSetup: false.
+// OmniWealth – OnboardingWizard
+// 4 langkah singkat: selamat datang → pemasukan → rekening → selesai.
 // ============================================================
 
 import { useState } from 'react';
 import {
-  Sparkles, TrendingUp, Landmark, CheckCircle2,
-  ArrowRight, ChevronLeft,
+  ArrowRight, BarChart3, CheckCircle2, ChevronLeft, Landmark, Lock, Smartphone, Wallet,
 } from 'lucide-react';
 import { useAppStore, type OnboardingData } from '../store/useAppStore';
 import { BANK_OPTIONS } from '../store/useFiatStore';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { Button, Field, inputClass } from './ui';
 
-// ── Helpers ───────────────────────────────────────────────────
 function formatIDR(raw: string): string {
   const num = parseInt(raw.replace(/\D/g, ''), 10);
-  if (isNaN(num)) return '';
+  if (Number.isNaN(num)) return '';
   return num.toLocaleString('id-ID');
 }
 
-// ── Shared step layout ────────────────────────────────────────
-function StepShell({
-  children,
+function Shell({
   step,
-  totalSteps,
+  onBack,
+  children,
+  footer,
 }: {
-  children: React.ReactNode;
   step: number;
-  totalSteps: number;
+  onBack?: () => void;
+  children: React.ReactNode;
+  footer: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-950 text-white px-6 pb-10 pt-14 animate-fade-in">
-      {/* Progress dots */}
-      <div className="flex items-center justify-center gap-2 mb-10">
-        {Array.from({ length: totalSteps }).map((_, i) => (
-          <div
-            key={i}
-            className={`h-1.5 rounded-full transition-all duration-500 ${
-              i === step
-                ? 'w-8 bg-indigo-400'
-                : i < step
-                ? 'w-4 bg-indigo-600/60'
-                : 'w-4 bg-white/10'
-            }`}
-          />
-        ))}
+    <div className="flex min-h-screen justify-center bg-canvas px-5 py-6 text-ink">
+      <div className="flex w-full max-w-[420px] flex-col">
+        <div className="flex items-center justify-between">
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="-ml-1 inline-flex items-center gap-1 rounded-full px-2 py-1.5 text-[15px] font-medium text-accent hover:bg-accent-soft"
+            >
+              <ChevronLeft size={18} /> Kembali
+            </button>
+          ) : <span className="h-8" />}
+          <span className="text-[12px] font-medium text-faint tabular">{step + 1} dari 4</span>
+        </div>
+
+        <div className="mt-4 flex gap-1.5" aria-hidden="true">
+          {[0, 1, 2, 3].map((i) => (
+            <span
+              key={i}
+              className={`h-1 flex-1 rounded-full transition-colors ${i <= step ? 'bg-accent' : 'bg-surface-2'}`}
+            />
+          ))}
+        </div>
+
+        <div className="flex flex-1 flex-col py-8">{children}</div>
+        <div className="pb-[max(env(safe-area-inset-bottom,0px),8px)]">{footer}</div>
       </div>
-      <div className="flex-1 flex flex-col">{children}</div>
     </div>
   );
 }
 
-// ── STEP 0 — WELCOME ─────────────────────────────────────────
-function StepWelcome({ onNext }: { onNext: () => void }) {
-  return (
-    <StepShell step={0} totalSteps={4}>
-      <div className="flex-1 flex flex-col items-center justify-center text-center gap-6">
-        {/* Illustration */}
-        <div className="relative">
-          <div className="w-28 h-28 rounded-3xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-2xl shadow-indigo-500/40 mb-2">
-            <TrendingUp size={52} className="text-white" strokeWidth={1.5} />
-          </div>
-          <div className="absolute -top-2 -right-2 w-8 h-8 rounded-full bg-amber-400 flex items-center justify-center shadow-lg">
-            <Sparkles size={16} className="text-amber-900" />
-          </div>
-        </div>
+export function OnboardingWizard() {
+  const completeOnboarding = useAppStore((s) => s.completeOnboarding);
+  const [step, setStep] = useState(0);
+  const [income, setIncome] = useState('');
+  const [bank, setBank] = useState('');
+  const [balance, setBalance] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
-        <div className="space-y-3 max-w-xs">
-          <h1 className="text-3xl font-black leading-tight tracking-tight">
-            Selamat datang di<br />
-            <span className="text-indigo-400">OmniWealth</span>
+  const incomeNum = parseInt(income || '0', 10);
+  const balanceNum = parseInt(balance || '0', 10);
+  const data: OnboardingData = {
+    monthlyIncome: Number.isFinite(incomeNum) ? incomeNum : 0,
+    bankName: bank.trim() || 'Tunai',
+    initialBalance: Number.isFinite(balanceNum) ? balanceNum : 0,
+  };
+
+  const handleFinish = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      await completeOnboarding(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan data awal.');
+      setLoading(false);
+    }
+  };
+
+  // ── Step 0: welcome ────────────────────────────────────────
+  if (step === 0) {
+    return (
+      <Shell
+        step={0}
+        footer={
+          <Button variant="primary" size="lg" className="w-full" onClick={() => setStep(1)}>
+            Mulai <ArrowRight size={17} />
+          </Button>
+        }
+      >
+        <div className="flex flex-1 flex-col justify-center">
+          <span className="mb-6 flex h-16 w-16 items-center justify-center rounded-[20px] bg-accent text-white shadow-[0_12px_36px_rgba(10,132,255,0.3)]">
+            <Wallet size={30} strokeWidth={2} />
+          </span>
+          <h1 className="text-[34px] font-bold leading-[1.1] tracking-[-0.03em]">
+            Selamat datang di OmniWealth
           </h1>
-          <p className="text-white/50 text-sm leading-relaxed">
-            Mari bangun kerajaan finansialmu. Setup hanya butuh 60 detik.
+          <p className="mt-3 text-[16px] leading-relaxed text-muted">
+            Satu tempat untuk mencatat kas, memantau investasi, dan memahami kebiasaan keuanganmu.
           </p>
-        </div>
 
-        {/* Feature pills */}
-        <div className="flex flex-wrap justify-center gap-2 mt-2">
-          {['📊 Lacak aset', '💡 Insight AI', '🔒 Data lokal', '📱 PWA offline'].map((f) => (
-            <span key={f} className="text-xs bg-white/[0.07] border border-white/10 rounded-full px-3 py-1 text-white/60">
-              {f}
-            </span>
-          ))}
+          <ul className="mt-8 space-y-4">
+            {[
+              { icon: <BarChart3 size={18} />, title: 'Lacak kekayaan bersih', text: 'Kas, saham, crypto, dan properti dalam satu ringkasan.' },
+              { icon: <Smartphone size={18} />, title: 'Harga pasar otomatis', text: 'Saham dan crypto diperbarui dari sumber pasar nyata.' },
+              { icon: <Lock size={18} />, title: isSupabaseConfigured ? 'Tersinkron antar perangkat' : 'Tetap jalan offline', text: isSupabaseConfigured ? 'Data disimpan di database Supabase akunmu.' : 'Mode lokal: data tersimpan di perangkat ini.' },
+            ].map((item) => (
+              <li key={item.title} className="flex items-start gap-3.5">
+                <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[11px] bg-surface-2 text-accent">
+                  {item.icon}
+                </span>
+                <div>
+                  <p className="text-[15px] font-semibold text-ink">{item.title}</p>
+                  <p className="mt-0.5 text-[13px] leading-relaxed text-muted">{item.text}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
-      </div>
+      </Shell>
+    );
+  }
 
-      <button
-        onClick={onNext}
-        className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] rounded-2xl py-4 font-bold text-base transition-all shadow-xl shadow-indigo-500/30"
+  // ── Step 1: income ─────────────────────────────────────────
+  if (step === 1) {
+    const presets = [3_000_000, 5_000_000, 8_000_000, 10_000_000, 15_000_000, 20_000_000];
+    return (
+      <Shell
+        step={1}
+        onBack={() => setStep(0)}
+        footer={
+          <Button variant="primary" size="lg" className="w-full" disabled={incomeNum <= 0} onClick={() => setStep(2)}>
+            Lanjut <ArrowRight size={17} />
+          </Button>
+        }
       >
-        Mulai Setup <ArrowRight size={18} />
-      </button>
-    </StepShell>
-  );
-}
+        <h1 className="text-[30px] font-bold leading-tight tracking-[-0.03em]">Pemasukan bulanan</h1>
+        <p className="mt-2 text-[15px] text-muted">Dipakai untuk menghitung rasio tabungan dan proyeksi. Bisa diubah nanti lewat transaksi.</p>
 
-// ── STEP 1 — INCOME ──────────────────────────────────────────
-function StepIncome({
-  value,
-  onChange,
-  onNext,
-  onBack,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  onNext: () => void;
-  onBack: () => void;
-}) {
-  const handleInput = (raw: string) => {
-    // Strip non-digits and store raw number string
-    onChange(raw.replace(/\D/g, ''));
-  };
-
-  const isValid = parseInt(value || '0', 10) > 0;
-
-  return (
-    <StepShell step={1} totalSteps={4}>
-      {/* Back */}
-      <button onClick={onBack} className="flex items-center gap-1 text-white/40 hover:text-white/70 text-sm mb-8 w-fit transition-colors">
-        <ChevronLeft size={16} /> Kembali
-      </button>
-
-      <div className="flex-1 flex flex-col gap-6">
-        <div className="space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center mb-4">
-            <span className="text-2xl">💰</span>
-          </div>
-          <h2 className="text-2xl font-black">Pemasukan Bulanan</h2>
-          <p className="text-white/40 text-sm">Berapa pemasukan rutin bulananmu? (Dalam IDR)</p>
-        </div>
-
-        {/* IDR Input */}
-        <div className="relative">
-          <div className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 text-sm font-bold">
-            Rp
-          </div>
-          <input
-            type="text"
-            inputMode="numeric"
-            value={formatIDR(value)}
-            onChange={(e) => handleInput(e.target.value)}
-            placeholder="0"
-            className="w-full bg-white/[0.06] border border-white/10 rounded-2xl pl-10 pr-4 py-4 text-xl font-black text-white placeholder:text-white/20 focus:outline-none focus:border-indigo-500/60 focus:bg-white/[0.09] transition-all"
-          />
-        </div>
-
-        {/* Shortcut amounts */}
-        <div className="grid grid-cols-3 gap-2">
-          {[3_000_000, 5_000_000, 8_000_000, 10_000_000, 15_000_000, 20_000_000].map((amt) => (
-            <button
-              key={amt}
-              onClick={() => onChange(String(amt))}
-              className={`py-2.5 rounded-xl text-xs font-bold border transition-all ${
-                value === String(amt)
-                  ? 'bg-indigo-600/30 border-indigo-500/60 text-indigo-300'
-                  : 'bg-white/[0.04] border-white/10 text-white/50 hover:bg-white/[0.08]'
-              }`}
-            >
-              {(amt / 1_000_000).toFixed(0)}Jt
-            </button>
-          ))}
-        </div>
-
-        <p className="text-white/20 text-xs text-center">
-          {isSupabaseConfigured
-            ? 'Data disimpan ke database Supabase akunmu agar tersinkron antar perangkat.'
-            : 'Mode lokal: data disimpan hanya di perangkat ini, tidak dikirim ke server.'}
-        </p>
-      </div>
-
-      <button
-        onClick={onNext}
-        disabled={!isValid}
-        className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-30 disabled:cursor-not-allowed active:scale-[0.98] rounded-2xl py-4 font-bold text-base transition-all shadow-xl shadow-indigo-500/30 mt-6"
-      >
-        Lanjut <ArrowRight size={18} />
-      </button>
-    </StepShell>
-  );
-}
-
-// ── STEP 2 — BANK SETUP ──────────────────────────────────────
-function StepBank({
-  bankName,
-  balance,
-  onBankChange,
-  onBalanceChange,
-  onNext,
-  onBack,
-}: {
-  bankName:        string;
-  balance:         string;
-  onBankChange:    (v: string) => void;
-  onBalanceChange: (v: string) => void;
-  onNext:  () => void;
-  onBack:  () => void;
-}) {
-  const handleBalance = (raw: string) => {
-    onBalanceChange(raw.replace(/\D/g, ''));
-  };
-
-  const isValid = bankName.trim().length > 0 && parseInt(balance || '0', 10) >= 0;
-
-  return (
-    <StepShell step={2} totalSteps={4}>
-      <button onClick={onBack} className="flex items-center gap-1 text-white/40 hover:text-white/70 text-sm mb-8 w-fit transition-colors">
-        <ChevronLeft size={16} /> Kembali
-      </button>
-
-      <div className="flex-1 flex flex-col gap-5">
-        <div className="space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center mb-4">
-            <Landmark size={22} className="text-blue-400" />
-          </div>
-          <h2 className="text-2xl font-black">Rekening Utama</h2>
-          <p className="text-white/40 text-sm">Di mana kamu menyimpan uangmu?</p>
-        </div>
-
-        {/* Quick-select bank grid */}
-        <div className="grid grid-cols-4 gap-2">
-          {BANK_OPTIONS.slice(0, 8).map((bank) => (
-            <button
-              key={bank.name}
-              onClick={() => onBankChange(bank.name)}
-              className={`flex flex-col items-center gap-1.5 p-2.5 rounded-xl border transition-all ${
-                bankName === bank.name
-                  ? 'border-indigo-500/60 bg-indigo-600/20'
-                  : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.07]'
-              }`}
-            >
-              <span
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-black"
-                style={{ backgroundColor: bank.color + '33', color: bank.color }}
-              >
-                {bank.icon}
-              </span>
-              <span className="text-[10px] text-white/50 font-medium">{bank.name}</span>
-            </button>
-          ))}
-        </div>
-
-        {/* Or type custom name */}
-        <div>
-          <label className="text-xs text-white/30 font-semibold mb-1.5 block uppercase tracking-wide">
-            Atau tulis nama bank
-          </label>
-          <input
-            type="text"
-            value={bankName}
-            onChange={(e) => onBankChange(e.target.value)}
-            placeholder="Nama bank / e-wallet"
-            className="w-full bg-white/[0.06] border border-white/10 rounded-2xl px-4 py-3.5 text-sm font-semibold text-white placeholder:text-white/20 focus:outline-none focus:border-indigo-500/60 transition-all"
-          />
-        </div>
-
-        {/* Initial balance */}
-        <div>
-          <label className="text-xs text-white/30 font-semibold mb-1.5 block uppercase tracking-wide">
-            Saldo saat ini (IDR)
-          </label>
-          <div className="relative">
-            <div className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 text-sm font-bold">Rp</div>
+        <div className="mt-8 rounded-[20px] bg-surface p-5 text-center">
+          <div className="flex items-center justify-center gap-2">
+            <span className="text-[22px] font-semibold text-muted">Rp</span>
             <input
               type="text"
               inputMode="numeric"
-              value={formatIDR(balance)}
-              onChange={(e) => handleBalance(e.target.value)}
+              autoFocus
+              value={formatIDR(income)}
+              onChange={(e) => setIncome(e.target.value.replace(/\D/g, ''))}
               placeholder="0"
-              className="w-full bg-white/[0.06] border border-white/10 rounded-2xl pl-10 pr-4 py-3.5 text-base font-black text-white placeholder:text-white/20 focus:outline-none focus:border-indigo-500/60 transition-all"
+              aria-label="Pemasukan bulanan"
+              className="w-full max-w-[260px] bg-transparent text-center text-[34px] font-bold tracking-[-0.03em] text-ink placeholder:text-faint focus:outline-none tabular"
             />
           </div>
         </div>
-      </div>
 
-      <button
-        onClick={onNext}
-        disabled={!isValid}
-        className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-30 disabled:cursor-not-allowed active:scale-[0.98] rounded-2xl py-4 font-bold text-base transition-all shadow-xl shadow-indigo-500/30 mt-6"
-      >
-        Lanjut <ArrowRight size={18} />
-      </button>
-    </StepShell>
-  );
-}
-
-// ── STEP 3 — FINISH ──────────────────────────────────────────
-function StepFinish({
-  data,
-  onFinish,
-  onBack,
-}: {
-  data: OnboardingData;
-  onFinish: () => void;
-  onBack: () => void;
-}) {
-  const [loading, setLoading] = useState(false);
-
-  const handleFinish = () => {
-    setLoading(true);
-    // Small delay for feel — store ops are sync
-    setTimeout(() => {
-      onFinish();
-    }, 800);
-  };
-
-  return (
-    <StepShell step={3} totalSteps={4}>
-      <button onClick={onBack} className="flex items-center gap-1 text-white/40 hover:text-white/70 text-sm mb-8 w-fit transition-colors">
-        <ChevronLeft size={16} /> Kembali
-      </button>
-
-      <div className="flex-1 flex flex-col items-center justify-center gap-6 text-center">
-        {/* Success icon */}
-        <div className="relative">
-          <div className="w-24 h-24 rounded-3xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-2xl shadow-emerald-500/40">
-            <CheckCircle2 size={44} className="text-white" strokeWidth={1.5} />
-          </div>
-          <div className="absolute -bottom-1 -right-1 text-2xl">🎉</div>
+        <div className="mt-4 grid grid-cols-3 gap-2">
+          {presets.map((amount) => (
+            <button
+              key={amount}
+              type="button"
+              onClick={() => setIncome(String(amount))}
+              className={`rounded-[12px] py-2.5 text-[13px] font-semibold transition-colors ${
+                income === String(amount) ? 'bg-accent text-white' : 'bg-surface-2 text-muted hover:bg-surface-3 hover:text-ink'
+              }`}
+            >
+              {amount / 1_000_000} jt
+            </button>
+          ))}
         </div>
 
-        <div className="space-y-2 max-w-xs">
-          <h2 className="text-2xl font-black">Siap jelajahi!</h2>
-          <p className="text-white/40 text-sm">Data kamu sudah dikonfigurasi. Yuk mulai tracking finansialmu.</p>
-        </div>
-
-        {/* Summary card */}
-        <div className="w-full bg-white/[0.05] border border-white/[0.08] rounded-2xl p-4 text-left space-y-3">
-          <SummaryRow label="Pemasukan bulanan" value={`Rp ${data.monthlyIncome.toLocaleString('id-ID')}`} />
-          <SummaryRow label="Rekening" value={data.bankName} />
-          <SummaryRow label="Saldo awal" value={`Rp ${data.initialBalance.toLocaleString('id-ID')}`} />
-        </div>
-      </div>
-
-      <button
-        onClick={handleFinish}
-        disabled={loading}
-        className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:opacity-60 active:scale-[0.98] rounded-2xl py-4 font-bold text-base transition-all shadow-xl shadow-indigo-500/30 mt-6"
-      >
-        {loading
-          ? <><span className="animate-spin">⏳</span> Menyimpan…</>
-          : <>🚀 Mulai Jelajahi Insight</>
-        }
-      </button>
-    </StepShell>
-  );
-}
-
-function SummaryRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between">
-      <span className="text-xs text-white/40">{label}</span>
-      <span className="text-sm font-bold text-white">{value}</span>
-    </div>
-  );
-}
-
-// ── MAIN WIZARD COMPONENT ─────────────────────────────────────
-export function OnboardingWizard() {
-  const completeOnboarding = useAppStore((s) => s.completeOnboarding);
-
-  const [step,    setStep]    = useState(0);
-  const [income,  setIncome]  = useState('');
-  const [bank,    setBank]    = useState('');
-  const [balance, setBalance] = useState('');
-
-  const goNext = () => setStep((s) => s + 1);
-  const goBack = () => setStep((s) => Math.max(0, s - 1));
-
-  const handleFinish = () => {
-    completeOnboarding({
-      monthlyIncome:  parseInt(income  || '0', 10),
-      bankName:       bank  || 'Cash',
-      initialBalance: parseInt(balance || '0', 10),
-    });
-  };
-
-  switch (step) {
-    case 0:
-      return <StepWelcome onNext={goNext} />;
-    case 1:
-      return <StepIncome value={income} onChange={setIncome} onNext={goNext} onBack={goBack} />;
-    case 2:
-      return (
-        <StepBank
-          bankName={bank} balance={balance}
-          onBankChange={setBank} onBalanceChange={setBalance}
-          onNext={goNext} onBack={goBack}
-        />
-      );
-    case 3:
-      return (
-        <StepFinish
-          data={{
-            monthlyIncome:  parseInt(income  || '0', 10),
-            bankName:       bank  || 'Cash',
-            initialBalance: parseInt(balance || '0', 10),
-          }}
-          onFinish={handleFinish}
-          onBack={goBack}
-        />
-      );
-    default:
-      return null;
+        <p className="mt-6 text-[12px] leading-relaxed text-faint">
+          {isSupabaseConfigured
+            ? 'Data disimpan ke database Supabase akunmu.'
+            : 'Data disimpan hanya di perangkat ini.'}
+        </p>
+      </Shell>
+    );
   }
+
+  // ── Step 2: bank account ───────────────────────────────────
+  if (step === 2) {
+    const isValid = bank.trim().length > 0 && /^\d*$/.test(balance);
+    return (
+      <Shell
+        step={2}
+        onBack={() => setStep(1)}
+        footer={
+          <Button variant="primary" size="lg" className="w-full" disabled={!isValid} onClick={() => setStep(3)}>
+            Lanjut <ArrowRight size={17} />
+          </Button>
+        }
+      >
+        <h1 className="text-[30px] font-bold leading-tight tracking-[-0.03em]">Rekening utama</h1>
+        <p className="mt-2 text-[15px] text-muted">Di mana sebagian besar uangmu disimpan?</p>
+
+        <div className="mt-6 grid grid-cols-4 gap-2">
+          {BANK_OPTIONS.slice(0, 8).map((option) => {
+            const active = bank === option.name;
+            return (
+              <button
+                key={option.name}
+                type="button"
+                onClick={() => setBank(option.name)}
+                className={`flex flex-col items-center gap-1.5 rounded-[14px] border px-1 py-3 transition-colors ${
+                  active ? 'border-accent bg-accent-soft' : 'border-hairline bg-surface hover:bg-[#232325]'
+                }`}
+              >
+                <span
+                  className="flex h-8 w-8 items-center justify-center rounded-[9px] text-[13px] font-bold text-white"
+                  style={{ backgroundColor: option.color }}
+                >
+                  {option.icon}
+                </span>
+                <span className="w-full truncate text-center text-[11px] font-medium text-muted">{option.name}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-6 space-y-4">
+          <Field label="Atau tulis nama bank / e-wallet">
+            <div className="relative">
+              <Landmark size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-faint" />
+              <input
+                type="text"
+                value={BANK_OPTIONS.slice(0, 8).some((b) => b.name === bank) ? '' : bank}
+                onChange={(e) => setBank(e.target.value)}
+                placeholder="Contoh: Bank Jago"
+                className={inputClass + ' pl-10'}
+              />
+            </div>
+          </Field>
+
+          <Field label="Saldo saat ini (IDR)">
+            <div className="relative">
+              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[14px] font-semibold text-faint">Rp</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={formatIDR(balance)}
+                onChange={(e) => setBalance(e.target.value.replace(/\D/g, ''))}
+                placeholder="0"
+                className={inputClass + ' pl-10 tabular'}
+              />
+            </div>
+          </Field>
+        </div>
+      </Shell>
+    );
+  }
+
+  // ── Step 3: finish ─────────────────────────────────────────
+  return (
+    <Shell
+      step={3}
+      onBack={() => setStep(2)}
+      footer={
+        <Button variant="primary" size="lg" className="w-full" disabled={loading} onClick={() => void handleFinish()}>
+          {loading ? 'Menyimpan…' : 'Mulai jelajahi OmniWealth'} <ArrowRight size={17} />
+        </Button>
+      }
+    >
+      <div className="flex flex-1 flex-col justify-center">
+        <span className="mb-6 flex h-16 w-16 items-center justify-center rounded-[20px] bg-positive/15 text-positive">
+          <CheckCircle2 size={32} strokeWidth={2} />
+        </span>
+        <h1 className="text-[30px] font-bold leading-tight tracking-[-0.03em]">Siap digunakan</h1>
+        <p className="mt-2 text-[15px] text-muted">Periksa ringkasan di bawah, lalu mulai kelola keuanganmu.</p>
+
+        <div className="mt-7 overflow-hidden rounded-[18px] bg-surface">
+          {[
+            ['Pemasukan bulanan', `Rp ${data.monthlyIncome.toLocaleString('id-ID')}`],
+            ['Rekening', data.bankName],
+            ['Saldo awal', `Rp ${data.initialBalance.toLocaleString('id-ID')}`],
+          ].map(([label, value], index) => (
+            <div
+              key={label}
+              className={`flex items-center justify-between gap-3 px-4 py-3.5 ${index > 0 ? 'border-t border-hairline' : ''}`}
+            >
+              <span className="text-[14px] text-muted">{label}</span>
+              <span className="text-[15px] font-semibold text-ink tabular">{value}</span>
+            </div>
+          ))}
+        </div>
+
+        {error && <p role="alert" className="mt-4 text-[13px] font-medium text-negative">{error}</p>}
+      </div>
+    </Shell>
+  );
 }

@@ -156,10 +156,12 @@ export const useAppStore = create<AppState>()(
           const auth = useAuthStore.getState();
           auth.setSession(null);
           auth.setUser(null);
+          try { window.history.replaceState(null, '', '/'); } catch { /* ignore */ }
           return;
         }
         const { error } = await supabase.auth.signOut();
         if (error) throw new Error(error.message);
+        try { window.history.replaceState(null, '', '/'); } catch { /* ignore */ }
       },
 
       // ── resetAllData (server-side delete + honest sign-out) ─
@@ -170,6 +172,7 @@ export const useAppStore = create<AppState>()(
           for (const key of APP_STORAGE_KEYS) {
             try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
           }
+          try { window.history.replaceState(null, '', '/'); } catch { /* ignore */ }
           window.location.reload();
           return null;
         }
@@ -197,6 +200,7 @@ export const useAppStore = create<AppState>()(
         for (const key of APP_STORAGE_KEYS) {
           try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
         }
+        try { window.history.replaceState(null, '', '/'); } catch { /* ignore */ }
         window.location.reload();
         return null;
       },

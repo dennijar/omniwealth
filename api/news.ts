@@ -1,4 +1,4 @@
-import { VercelRequest, VercelResponse } from '@vercel/node';
+import type { VercelRequest, VercelResponse } from '@vercel/node';
 import crypto from 'crypto';
 
 type Sentiment = 'bullish' | 'bearish' | 'neutral';
@@ -7,9 +7,28 @@ type NewsItem = {
   id: string;
   title: string;
   source: string;
+  url: string;
   timeAgo: string;
+  publishedAt: string;
   sentiment: Sentiment;
 };
+
+type Feed = { url: string; source: string; max: number };
+
+// Real, public RSS feeds. No invented headlines: if every feed fails the
+// endpoint answers 503 and the client shows its explicitly-labelled demo feed.
+const FEEDS: Feed[] = [
+  { url: 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=^GSPC&region=US&lang=en-US', source: 'Yahoo Finance', max: 8 },
+  { url: 'https://feeds.content.dowjones.io/public/rss/mw_topstories', source: 'MarketWatch', max: 6 },
+  { url: 'https://www.cnbc.com/id/100003114/device/rss/rss.html', source: 'CNBC', max: 6 },
+  { url: 'https://cointelegraph.com/rss', source: 'Cointelegraph', max: 5 },
+];
+
+const FEED_CACHE_MS = 90_000;
+let feedCache: { expires: number; items: NewsItem[] } | null = null;
+
+const BULLISH = ['surge', 'rally', 'breakout', 'beats', 'upgrade', 'record high', 'soar', 'bull', 'gain', 'jump', 'rise', 'climb', 'top', 'boost'];
+const BEARISH = ['plunge', 'selloff', 'sell-off', 'downgrade', 'miss', 'hack', 'breach', 'lawsuit', 'crackdown', 'bear', 'drop', 'fall', 'decline', 'slump', 'cut', 'slide', 'tumble', 'warn'];
 
 function timeAgoFrom(date: Date): string {
   const diffMs = Math.max(0, Date.now() - date.getTime());
@@ -19,16 +38,15 @@ function timeAgoFrom(date: Date): string {
   if (m < 60) return `${m}m ago`;
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return `${d}d ago`;
+  return `${Math.floor(h / 24)}d ago`;
 }
 
 function sentimentFromTitle(title: string): Sentiment {
   const t = title.toLowerCase();
-  const bullish = ['surge', 'rally', 'breakout', 'beats', 'upgrade', 'record high', 'tops', 'soars', 'bull', 'gains', 'jump', 'rise', 'climb'];
-  const bearish = ['plunge', 'selloff', 'downgrade', 'misses', 'hacked', 'breach', 'lawsuit', 'crackdown', 'bear', 'drops', 'fall', 'decline', 'slump'];
-  if (bullish.some((k) => t.includes(k))) return 'bullish';
-  if (bearish.some((k) => t.includes(k))) return 'bearish';
+  const bull = BULLISH.some((k) => t.includes(k));
+  const bear = BEARISH.some((k) => t.includes(k));
+  if (bull && !bear) return 'bullish';
+  if (bear && !bull) return 'bearish';
   return 'neutral';
 }
 
@@ -36,212 +54,107 @@ function hashId(input: string): string {
   return crypto.createHash('sha1').update(input).digest('hex').slice(0, 12);
 }
 
-function decodeHtmlEntities(s: string): string {
-  return s
+function decodeEntities(value: string): string {
+  return value
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&#(\d+);/g, (_m, code: string) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-function stripCdata(s: string): string {
-  return s.replace(/^<!\[CDATA\[/, '').replace(/\]\]>$/, '');
+function tagValue(itemXml: string, tag: string): string {
+  const match = itemXml.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
+  return match ? decodeEntities(match[1]) : '';
 }
 
-function parseYahooNewsItems(json: unknown, maxItems = 5): { title: string; pubDate?: string; source: string }[] {
-  const items: { title: string; pubDate?: string; source: string }[] = [];
-
-  const asStr = (v: unknown): string => (typeof v === 'string' ? v : '');
-  const asEpochSec = (v: unknown): number | null =>
-    typeof v === 'number' && Number.isFinite(v) ? v : null;
-  const asStoryArray = (v: unknown): Record<string, unknown>[] =>
-    Array.isArray(v)
-      ? v.filter((s): s is Record<string, unknown> => typeof s === 'object' && s !== null)
-      : [];
-
-  // Yahoo Finance News API returns items in different formats
-  const root = (typeof json === 'object' && json !== null ? json : {}) as Record<string, unknown>;
-  const stories = asStoryArray(root.items ?? root.stories ?? root.data);
-
-  for (const story of stories.slice(0, maxItems)) {
-    const publisher =
-      typeof story.publisher === 'object' && story.publisher !== null
-        ? (story.publisher as Record<string, unknown>)
-        : {};
-
-    const title = asStr(story.title) || asStr(story.headline);
+function parseFeed(xml: string, feed: Feed): NewsItem[] {
+  const items: NewsItem[] = [];
+  const matches = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
+  for (const raw of matches.slice(0, feed.max)) {
+    const title = tagValue(raw, 'title');
     if (!title) continue;
-
-    const pubSec = asEpochSec(publisher.time) ?? asEpochSec(story.published_at) ?? asEpochSec(story.timestamp);
-    const source = asStr(publisher.name) || asStr(story.source) || 'Yahoo Finance';
-
+    const link = tagValue(raw, 'link') || tagValue(raw, 'guid');
+    const pubDateRaw = tagValue(raw, 'pubDate');
+    const date = pubDateRaw ? new Date(pubDateRaw) : new Date();
+    const validDate = Number.isNaN(date.getTime()) ? new Date() : date;
+    const source = tagValue(raw, 'source') || feed.source;
+    const publishedAt = validDate.toISOString();
     items.push({
-      title: decodeHtmlEntities(title),
-      pubDate: pubSec !== null ? new Date(pubSec * 1000).toISOString() : undefined,
-      source,
-    });
-  }
-
-  return items;
-}
-
-async function fetchYahooFinanceNews(symbol = 'general'): Promise<{ title: string; pubDate?: string; source: string }[]> {
-  try {
-    // Yahoo Finance uses different endpoints for news
-    // For general financial news, we use the finance.yahoo.com news endpoint
-    const yahooUrls = [
-      `https://query2.finance.yahoo.com/v1/finance/newsstream/${symbol}`,
-      `https://content-api.consumer.yahoofinance.com/api/v1/news?count=10`,
-    ];
-    
-    for (const url of yahooUrls) {
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 3000);
-        
-        const response = await fetch(url, {
-          signal: controller.signal,
-          headers: {
-            'user-agent': 'Mozilla/5.0 (compatible; OmniWealth/1.0)',
-            accept: 'application/json',
-          },
-        }).finally(() => clearTimeout(timeout));
-        
-        if (response.ok) {
-          const data = await response.json();
-          const items = parseYahooNewsItems(data, 5);
-          if (items.length > 0) {
-            return items;
-          }
-        }
-      } catch {
-        // Try next URL
-        continue;
-      }
-    }
-  } catch {
-    // Fall through to empty array
-  }
-  
-  return [];
-}
-
-function parseRssItems(xml: string, maxItems = 5): { title: string; pubDate?: string; source: string }[] {
-  const items: { title: string; pubDate?: string; source: string }[] = [];
-  const itemRe = /<item\b[\s\S]*?<\/item>/gi;
-  const titleRe = /<title>([\s\S]*?)<\/title>/i;
-  const pubRe = /<pubDate>([\s\S]*?)<\/pubDate>/i;
-
-  const matches = xml.match(itemRe) ?? [];
-  for (const raw of matches.slice(0, maxItems)) {
-    const titleMatch = raw.match(titleRe);
-    const pubMatch = raw.match(pubRe);
-    const title = titleMatch ? decodeHtmlEntities(stripCdata(titleMatch[1].trim())) : '';
-    if (!title) continue;
-    items.push({
+      id: hashId(`${source}:${title}:${publishedAt}`),
       title,
-      pubDate: pubMatch ? stripCdata(pubMatch[1].trim()) : undefined,
-      source: 'CoinDesk',
+      source,
+      url: /^https?:\/\//.test(link) ? link : '',
+      timeAgo: timeAgoFrom(validDate),
+      publishedAt,
+      sentiment: sentimentFromTitle(title),
     });
   }
   return items;
 }
 
-function mockNews(): NewsItem[] {
-  const now = Date.now();
-  const base: Array<{ title: string; minsAgo: number; source: string }> = [
-    { title: 'Bitcoin steadies as macro traders price in softer rate path; volatility compresses into U.S. CPI window', minsAgo: 18, source: 'OmniWealth Wire' },
-    { title: 'Ethereum L2 fees slide as activity rotates to alt ecosystems; analysts flag renewed throughput headroom', minsAgo: 42, source: 'OmniWealth Wire' },
-    { title: 'Asian equities open mixed; energy bid firms while semis lag amid cautious guidance revisions', minsAgo: 67, source: 'OmniWealth Desk' },
-    { title: 'Dollar index retreats after risk-on flows; EM FX gains as carry trades rebuild', minsAgo: 105, source: 'OmniWealth Desk' },
-    { title: 'Crypto market watches for ETF flow inflection; on-chain signals show renewed spot accumulation', minsAgo: 150, source: 'OmniWealth Research' },
-  ];
-  return base.map((b) => {
-    const date = new Date(now - b.minsAgo * 60_000);
-    return {
-      id: hashId(`${b.source}:${b.title}:${date.toISOString()}`),
-      title: b.title,
-      source: b.source,
-      timeAgo: timeAgoFrom(date),
-      sentiment: sentimentFromTitle(b.title),
-    };
-  });
+async function fetchFeed(feed: Feed): Promise<NewsItem[]> {
+  try {
+    const response = await fetch(feed.url, {
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36',
+        accept: 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.1',
+      },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return [];
+    return parseFeed(await response.text(), feed);
+  } catch {
+    return [];
+  }
 }
 
 export default async function handler(request: VercelRequest, response: VercelResponse) {
-  response.setHeader('Access-Control-Allow-Credentials', 'true');
-  response.setHeader('Access-Control-Allow-Origin', '*');
-  response.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
-  response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
-
-  if (request.method === 'OPTIONS') return response.status(200).end();
   if (request.method !== 'GET') {
+    response.setHeader('Allow', 'GET');
     return response.status(405).json({ error: 'METHOD_NOT_ALLOWED', message: 'Only GET requests are supported' });
   }
 
-  try {
-    // First, try to fetch news from Yahoo Finance API
-    const yahooNews = await fetchYahooFinanceNews();
-    
-    if (yahooNews.length > 0) {
-      const out: NewsItem[] = yahooNews.map((it) => {
-        const date = it.pubDate ? new Date(it.pubDate) : new Date();
-        return {
-          id: hashId(`${it.source}:${it.title}:${it.pubDate ?? ''}`),
-          title: it.title,
-          source: it.source,
-          timeAgo: timeAgoFrom(date),
-          sentiment: sentimentFromTitle(it.title),
-        };
-      });
-
-      response.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
-      return response.status(200).json(out);
-    }
-
-    // Fallback to RSS feed if Yahoo Finance fails
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
-
-    // RSS feed: no API key required; server-side fetch avoids browser CORS.
-    const rssUrl = 'https://www.coindesk.com/arc/outboundfeeds/rss/';
-    const res = await fetch(rssUrl, {
-      signal: controller.signal,
-      headers: {
-        'user-agent': 'OmniWealth/1.0 (+https://vercel.com)',
-        accept: 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.1',
-      },
-    }).finally(() => clearTimeout(timeout));
-
-    if (!res.ok) {
-      response.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120');
-      return response.status(200).json(mockNews());
-    }
-
-    const xml = await res.text();
-    const items = parseRssItems(xml, 5);
-    if (items.length === 0) {
-      response.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120');
-      return response.status(200).json(mockNews());
-    }
-
-    const out: NewsItem[] = items.map((it) => {
-      const date = it.pubDate ? new Date(it.pubDate) : new Date();
-      return {
-        id: hashId(`${it.source}:${it.title}:${it.pubDate ?? ''}`),
-        title: it.title,
-        source: it.source,
-        timeAgo: timeAgoFrom(date),
-        sentiment: sentimentFromTitle(it.title),
-      };
-    });
-
+  if (feedCache && feedCache.expires > Date.now()) {
     response.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
-    return response.status(200).json(out);
-  } catch {
-    response.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
-    return response.status(200).json(mockNews());
+    return response.status(200).json(feedCache.items);
+  }
+
+  try {
+    const batches = await Promise.all(FEEDS.map((feed) => fetchFeed(feed)));
+    const seen = new Set<string>();
+    const items: NewsItem[] = [];
+    for (const item of batches.flat()) {
+      const key = item.title.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(item);
+    }
+    items.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+
+    if (items.length === 0) {
+      return response.status(503).json({
+        error: 'NEWS_UNAVAILABLE',
+        message: 'Semua sumber berita sedang tidak dapat dihubungi. Coba lagi beberapa saat.',
+      });
+    }
+
+    const limited = items.slice(0, 24);
+    feedCache = { expires: Date.now() + FEED_CACHE_MS, items: limited };
+    response.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+    return response.status(200).json(limited);
+  } catch (error) {
+    console.error('[news] request failed:', error instanceof Error ? error.message : error);
+    return response.status(503).json({
+      error: 'NEWS_UNAVAILABLE',
+      message: 'Gagal mengambil berita pasar.',
+    });
   }
 }
-

@@ -1,432 +1,398 @@
-import React, { useState } from 'react';
-import {
-  Coins, Landmark, LineChart, Globe2,
-  Wifi, WifiOff, Newspaper, TrendingUp, Star,
-} from 'lucide-react';
-import { useBinanceTicker } from '../hooks/useBinanceTicker';
-import { useLivePriceStore, selectConnectionStatus } from '../store/useLivePriceStore';
+import { useEffect, useMemo, useState } from 'react';
+import { RefreshCw, Star } from 'lucide-react';
 import { MarketNews } from '../components/MarketNews';
+import { Card, IconButton, PageHeader, SegmentedControl, Skeleton } from '../components/ui';
+import { useMarketQuotes, type MarketQuote } from '../hooks/useMarketQuotes';
+import { formatNativePrice } from '../hooks/useMoney';
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+type TabId = 'news' | 'crypto' | 'stocks' | 'fx';
 
-type Source = 'LIVE' | 'MOCK';
+type Instrument = { symbol: string; code: string; name: string };
 
-type Row = {
-  symbol: string;
-  name: string;
-  priceText: string;
-  changePct: number;
-  meta?: string;
-  source?: Source;
-  flash?: 'up' | 'down' | null;
-};
-
-type TabId = 'News' | 'Crypto' | 'Stocks' | 'Forex & Commodities';
-
-// ─── Expanded mock data ───────────────────────────────────────────────────────
-
-const CRYPTO_SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'LINKUSDT', 'BNBUSDT', 'DOGEUSDT'] as const;
-
-const CRYPTO_DEF = [
-  { symbol: 'BTC',  name: 'Bitcoin',        wsKey: 'BTCUSDT',  meta: 'USDT' },
-  { symbol: 'ETH',  name: 'Ethereum',        wsKey: 'ETHUSDT',  meta: 'USDT' },
-  { symbol: 'BNB',  name: 'BNB',             wsKey: 'BNBUSDT',  meta: 'USDT' },
-  { symbol: 'SOL',  name: 'Solana',          wsKey: 'SOLUSDT',  meta: 'USDT' },
-  { symbol: 'LINK', name: 'Chainlink',       wsKey: 'LINKUSDT', meta: 'USDT' },
-  { symbol: 'DOGE', name: 'Dogecoin',        wsKey: 'DOGEUSDT', meta: 'USDT' },
-] as const;
-
-const IHSG_ROWS: Row[] = [
-  { symbol: 'BBCA', name: 'Bank Central Asia',            priceText: 'Rp 9,850',  changePct:  1.25, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'BBRI', name: 'Bank Rakyat Indonesia',        priceText: 'Rp 5,125',  changePct: -0.85, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'BMRI', name: 'Bank Mandiri',                 priceText: 'Rp 6,200',  changePct:  0.81, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'AMMN', name: 'Amman Mineral Nusa Tenggara',  priceText: 'Rp 8,975',  changePct:  3.12, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'BREN', name: 'Barito Renewables Energy',     priceText: 'Rp 4,610',  changePct: -1.02, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'ASII', name: 'Astra International',          priceText: 'Rp 4,720',  changePct:  0.43, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'UNTR', name: 'United Tractors',              priceText: 'Rp 23,450', changePct: -0.21, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'MEDC', name: 'Medco Energi Internasional',   priceText: 'Rp 1,235',  changePct:  1.64, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'PTBA', name: 'Bukit Asam',                   priceText: 'Rp 2,880',  changePct: -0.52, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'BRPT', name: 'Barito Pacific',               priceText: 'Rp 1,070',  changePct:  2.87, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'INCO', name: 'Vale Indonesia',               priceText: 'Rp 3,250',  changePct: -1.21, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'PGAS', name: 'PGN (Perusahaan Gas Negara)',  priceText: 'Rp 1,545',  changePct:  0.65, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'GOTO', name: 'GoTo Gojek Tokopedia',         priceText: 'Rp 72',     changePct:  2.15, meta: 'IDX', source: 'MOCK' },
-  { symbol: 'TLKM', name: 'Telkom Indonesia',             priceText: 'Rp 3,840',  changePct:  0.52, meta: 'IDX', source: 'MOCK' },
+const CRYPTO: Instrument[] = [
+  { symbol: 'BTC', code: 'BTC', name: 'Bitcoin' },
+  { symbol: 'ETH', code: 'ETH', name: 'Ethereum' },
+  { symbol: 'BNB', code: 'BNB', name: 'BNB' },
+  { symbol: 'SOL', code: 'SOL', name: 'Solana' },
+  { symbol: 'XRP', code: 'XRP', name: 'XRP' },
+  { symbol: 'DOGE', code: 'DOGE', name: 'Dogecoin' },
 ];
 
-const US_ROWS: Row[] = [
-  { symbol: 'NVDA',  name: 'NVIDIA Corporation',          priceText: '$880.50',   changePct:  2.34, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'MSFT',  name: 'Microsoft Corporation',       priceText: '$415.80',   changePct:  0.58, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'AAPL',  name: 'Apple Inc.',                  priceText: '$172.45',   changePct: -0.21, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'META',  name: 'Meta Platforms',              priceText: '$495.30',   changePct:  1.14, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'GOOGL', name: 'Alphabet Inc.',               priceText: '$162.70',   changePct:  0.73, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'AMD',   name: 'Advanced Micro Devices',      priceText: '$178.20',   changePct:  1.92, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'TSLA',  name: 'Tesla Inc.',                  priceText: '$165.30',   changePct:  1.12, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'PLTR',  name: 'Palantir Technologies',       priceText: '$22.85',    changePct:  3.40, meta: 'NYSE',   source: 'MOCK' },
-  { symbol: 'COIN',  name: 'Coinbase Global',             priceText: '$218.60',   changePct:  4.22, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'RIVN',  name: 'Rivian Automotive',           priceText: '$10.45',    changePct: -2.33, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'PLUG',  name: 'Plug Power Inc.',             priceText: '$3.12',     changePct: -1.88, meta: 'NASDAQ', source: 'MOCK' },
-  { symbol: 'XOM',   name: 'Exxon Mobil Corp.',           priceText: '$118.70',   changePct:  0.34, meta: 'NYSE',   source: 'MOCK' },
-  { symbol: 'JPM',   name: 'JPMorgan Chase',              priceText: '$198.45',   changePct:  0.89, meta: 'NYSE',   source: 'MOCK' },
+const IDX: Instrument[] = [
+  { symbol: 'BBCA.JK', code: 'BBCA', name: 'Bank Central Asia' },
+  { symbol: 'BBRI.JK', code: 'BBRI', name: 'Bank Rakyat Indonesia' },
+  { symbol: 'BMRI.JK', code: 'BMRI', name: 'Bank Mandiri' },
+  { symbol: 'TLKM.JK', code: 'TLKM', name: 'Telkom Indonesia' },
+  { symbol: 'ASII.JK', code: 'ASII', name: 'Astra International' },
+  { symbol: 'AMMN.JK', code: 'AMMN', name: 'Amman Mineral' },
+  { symbol: 'BRPT.JK', code: 'BRPT', name: 'Barito Pacific' },
+  { symbol: 'UNTR.JK', code: 'UNTR', name: 'United Tractors' },
+  { symbol: 'GOTO.JK', code: 'GOTO', name: 'GoTo Gojek Tokopedia' },
+  { symbol: 'ANTM.JK', code: 'ANTM', name: 'Aneka Tambang' },
 ];
 
-const FX_ROWS: Row[] = [
-  { symbol: 'XAU/USD', name: 'Gold Spot',              priceText: '$2,150.30', changePct:  0.42, meta: 'Spot',    source: 'MOCK' },
-  { symbol: 'USD/IDR', name: 'US Dollar / Rupiah',     priceText: '15,820',    changePct:  0.15, meta: 'Spot',    source: 'MOCK' },
-  { symbol: 'EUR/USD', name: 'Euro / US Dollar',       priceText: '1.0842',    changePct: -0.18, meta: 'Spot',    source: 'MOCK' },
-  { symbol: 'GBP/USD', name: 'Pound / US Dollar',      priceText: '1.2634',    changePct:  0.08, meta: 'Spot',    source: 'MOCK' },
-  { symbol: 'USD/JPY', name: 'US Dollar / Yen',        priceText: '151.78',    changePct:  0.31, meta: 'Spot',    source: 'MOCK' },
-  { symbol: 'XAG/USD', name: 'Silver Spot',            priceText: '$24.85',    changePct: -0.63, meta: 'Spot',    source: 'MOCK' },
-  { symbol: 'COPPER',  name: 'Copper Futures',         priceText: '$3.91',     changePct:  1.02, meta: 'Futures', source: 'MOCK' },
-  { symbol: 'WTI',     name: 'Crude Oil Futures',      priceText: '$81.20',    changePct: -1.45, meta: 'Futures', source: 'MOCK' },
-  { symbol: 'NATGAS',  name: 'Natural Gas Futures',    priceText: '$1.72',     changePct: -2.21, meta: 'Futures', source: 'MOCK' },
+const US: Instrument[] = [
+  { symbol: 'AAPL', code: 'AAPL', name: 'Apple' },
+  { symbol: 'MSFT', code: 'MSFT', name: 'Microsoft' },
+  { symbol: 'NVDA', code: 'NVDA', name: 'NVIDIA' },
+  { symbol: 'GOOGL', code: 'GOOGL', name: 'Alphabet' },
+  { symbol: 'AMZN', code: 'AMZN', name: 'Amazon' },
+  { symbol: 'TSLA', code: 'TSLA', name: 'Tesla' },
+  { symbol: 'META', code: 'META', name: 'Meta Platforms' },
+  { symbol: 'COIN', code: 'COIN', name: 'Coinbase' },
 ];
 
-// ─── Shared UI primitives ─────────────────────────────────────────────────────
+const FX: Instrument[] = [
+  { symbol: 'GC=F', code: 'XAU/USD', name: 'Emas spot' },
+  { symbol: 'SI=F', code: 'XAG/USD', name: 'Perak spot' },
+  { symbol: 'CL=F', code: 'WTI', name: 'Minyak mentah' },
+  { symbol: 'NG=F', code: 'NATGAS', name: 'Gas alam' },
+  { symbol: 'HG=F', code: 'COPPER', name: 'Tembaga' },
+  { symbol: 'IDR=X', code: 'USD/IDR', name: 'Dolar AS / Rupiah' },
+  { symbol: 'EURUSD=X', code: 'EUR/USD', name: 'Euro / Dolar AS' },
+  { symbol: 'GBPUSD=X', code: 'GBP/USD', name: 'Pound / Dolar AS' },
+  { symbol: 'JPY=X', code: 'USD/JPY', name: 'Dolar AS / Yen' },
+];
 
-function ChangeBadge({ value }: { value: number }) {
-  const sign = value > 0 ? '+' : '';
-  const cls =
-    value > 0 ? 'bg-emerald-500/10 text-emerald-400' :
-    value < 0 ? 'bg-red-500/10 text-red-400' :
-    'bg-white/5 text-indigo-300/50';
+const CRYPTO_SYMBOLS = CRYPTO.map((i) => i.symbol);
+const IDX_SYMBOLS = [...IDX.map((i) => i.symbol), '^JKSE'];
+const US_SYMBOLS = US.map((i) => i.symbol);
+const FX_SYMBOLS = FX.map((i) => i.symbol);
+const WATCH_KEY = 'omniwealth-watchlist';
+
+const MONOGRAM_COLORS = ['#0A84FF', '#5E5CE6', '#FF9F0A', '#30D158', '#BF5AF2', '#FF375F', '#64D2FF', '#FFD60A'];
+
+function loadWatchlist(): string[] {
+  try {
+    const raw = localStorage.getItem(WATCH_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function ChangeText({ quote }: { quote?: MarketQuote }) {
+  if (!quote) return <span className="text-[13px] text-faint tabular">—</span>;
+  const up = quote.changePercent > 0;
+  const down = quote.changePercent < 0;
   return (
-    <span className={`inline-block px-2 py-1 rounded-md text-xs font-medium tabular-nums ${cls}`}>
-      {sign}{value.toFixed(2)}%
+    <span className={`inline-flex min-w-[72px] items-center justify-center rounded-full px-2.5 py-1 text-[12px] font-semibold tabular ${
+      up ? 'bg-positive/12 text-positive' : down ? 'bg-negative/12 text-negative' : 'bg-surface-2 text-muted'
+    }`}>
+      {up ? '+' : down ? '−' : ''}{Math.abs(quote.changePercent).toFixed(2)}%
     </span>
   );
 }
 
-function AssetIcon({ symbol }: { symbol: string }) {
-  const letters = symbol.replace(/[^A-Z]/g, '').slice(0, 3);
-  return (
-    <div className="w-8 h-8 rounded-xl bg-indigo-900/40 border border-indigo-800/40 flex items-center justify-center flex-shrink-0">
-      <span className="text-[9px] font-black text-indigo-300/80 tracking-tight leading-none">
-        {letters}
-      </span>
-    </div>
-  );
+function instrumentColor(symbol: string): string {
+  let hash = 0;
+  for (let i = 0; i < symbol.length; i += 1) hash = (hash * 31 + symbol.charCodeAt(i)) >>> 0;
+  return MONOGRAM_COLORS[hash % MONOGRAM_COLORS.length];
 }
 
-function LivePing() {
-  return (
-    <span className="relative flex h-1.5 w-1.5">
-      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-      <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
-    </span>
-  );
-}
-
-// ─── Watchlist star (stateful per row) ───────────────────────────────────────
-
-function StarButton({ symbol }: { symbol: string }) {
-  const [starred, setStarred] = useState(false);
-  return (
-    <button
-      onClick={(e) => { e.stopPropagation(); setStarred((v) => !v); }}
-      title={starred ? `Remove ${symbol} from watchlist` : `Add ${symbol} to watchlist`}
-      className={`
-        p-1.5 rounded-lg transition-colors duration-150 flex-shrink-0
-        ${starred
-          ? 'text-amber-400 hover:text-amber-300'
-          : 'text-indigo-700 hover:text-indigo-400'}
-      `}
-    >
-      <Star className="w-3.5 h-3.5" fill={starred ? 'currentColor' : 'none'} />
-    </button>
-  );
-}
-
-// ─── Terminal Card (scrollable) ───────────────────────────────────────────────
-
-function TerminalCard({
-  title, icon, rows, footerLeft, footerRight, liveSource = false, fullWidth = false,
+function QuoteList({
+  title,
+  instruments,
+  quotes,
+  watchlist,
+  onToggleWatch,
+  showWatchFilter,
+  onlyWatch,
 }: {
   title: string;
-  icon: React.ReactNode;
-  rows: Row[];
-  footerLeft?: string;
-  footerRight?: string;
-  liveSource?: boolean;
-  fullWidth?: boolean;
+  instruments: Instrument[];
+  quotes: Record<string, MarketQuote>;
+  watchlist: string[];
+  onToggleWatch: (symbol: string) => void;
+  showWatchFilter: boolean;
+  onlyWatch: boolean;
 }) {
-  return (
-    <section
-      className={`bg-[#131127] border border-indigo-900/40 rounded-2xl shadow-lg overflow-hidden flex flex-col${fullWidth ? ' w-full' : ''}`}
-    >
-      {/* Card header */}
-      <header className="px-5 py-3.5 border-b border-indigo-900/40 flex items-center justify-between bg-indigo-900/10 flex-shrink-0">
-        <h2 className="text-sm font-bold text-indigo-200 flex items-center gap-2">
-          <span className="text-indigo-400">{icon}</span>
-          {title}
-        </h2>
-        <div className="flex items-center gap-1.5 text-[10px] font-mono">
-          {liveSource ? (
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <LivePing /> LIVE
-            </span>
-          ) : (
-            <span className="text-indigo-600 tracking-widest uppercase">MOCK</span>
-          )}
-        </div>
-      </header>
+  const rows = showWatchFilter && onlyWatch
+    ? instruments.filter((item) => watchlist.includes(item.symbol.toUpperCase()))
+    : instruments;
+  const loadedCount = instruments.filter((item) => quotes[item.symbol.toUpperCase()]).length;
 
-      {/* Scrollable table body */}
-      <div className="overflow-y-auto max-h-[600px] scrollbar-hide">
-        <table className="w-full">
-          <thead>
-            <tr className="text-[10px] text-indigo-400/60 font-mono tracking-widest uppercase bg-[#131127] sticky top-0 z-10 shadow-[0_1px_0_rgba(99,102,241,0.15)]">
-              <th className="text-left pl-3 pr-2 py-2.5 w-8" />
-              <th className="text-left px-3 py-2.5">Asset</th>
-              <th className="text-right px-4 py-2.5">Price</th>
-              <th className="text-right px-4 py-2.5">24h</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr
-                key={r.symbol}
-                className="border-b border-indigo-900/25 last:border-0 hover:bg-indigo-800/20 transition-colors duration-150 group"
-              >
-                {/* Star */}
-                <td className="pl-3 pr-1 py-3">
-                  <StarButton symbol={r.symbol} />
-                </td>
-                {/* Asset info */}
-                <td className="px-3 py-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <AssetIcon symbol={r.symbol} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-sm font-semibold text-indigo-100 tracking-tight">{r.symbol}</span>
-                        {r.meta && (
-                          <span className="text-[9px] font-mono text-indigo-500 bg-indigo-900/40 px-1 py-0.5 rounded">
-                            {r.meta}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-indigo-400/40 truncate mt-0.5">{r.name}</div>
+  return (
+    <section className="space-y-2.5">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-[17px] font-semibold text-ink">{title}</h2>
+        <span className="text-[12px] text-faint">{loadedCount}/{instruments.length} live</span>
+      </div>
+      <Card className="overflow-hidden">
+        {rows.length === 0 ? (
+          <div className="px-5 py-8 text-center text-[13px] text-muted">
+            Belum ada instrumen favorit di bagian ini. Ketuk ikon bintang untuk menyimpan.
+          </div>
+        ) : (
+          <ul className="divide-y divide-hairline">
+            {rows.map((item) => {
+              const key = item.symbol.toUpperCase();
+              const quote = quotes[key];
+              const starred = watchlist.includes(key);
+              const monogram = item.code.replace(/[^A-Z0-9]/g, '').slice(0, 4);
+              return (
+                <li key={item.symbol} className="flex items-center gap-3 px-3 py-3 sm:px-4">
+                  <button
+                    type="button"
+                    onClick={() => onToggleWatch(item.symbol)}
+                    aria-label={starred ? `Hapus ${item.code} dari favorit` : `Tambah ${item.code} ke favorit`}
+                    aria-pressed={starred}
+                    className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-colors ${
+                      starred ? 'text-gold' : 'text-faint hover:bg-surface-2 hover:text-muted'
+                    }`}
+                  >
+                    <Star size={16} fill={starred ? 'currentColor' : 'none'} />
+                  </button>
+
+                  <span
+                    className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[11px] text-[11px] font-bold text-white"
+                    style={{ backgroundColor: instrumentColor(item.symbol) }}
+                  >
+                    {monogram}
+                  </span>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[15px] font-semibold text-ink">{item.code}</p>
+                    <p className="truncate text-[12px] text-faint">
+                      {quote?.name && quote.name.length <= 34 ? quote.name : item.name}
+                      {quote?.exchange ? ` · ${quote.exchange}` : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex-shrink-0 text-right">
+                    <p className="text-[15px] font-semibold text-ink tabular">
+                      {quote ? formatNativePrice(quote.price, quote.currency) : '—'}
+                    </p>
+                    <div className="mt-0.5 flex justify-end">
+                      <ChangeText quote={quote} />
                     </div>
                   </div>
-                </td>
-                {/* Price */}
-                <td className="px-4 py-3 text-right">
-                  <span className="text-sm font-mono font-bold text-indigo-100 tabular-nums">{r.priceText}</span>
-                </td>
-                {/* 24h */}
-                <td className="px-4 py-3 text-right">
-                  <ChangeBadge value={r.changePct} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Footer */}
-      {(footerLeft || footerRight) && (
-        <footer className="px-5 py-2.5 border-t border-indigo-900/40 flex items-center justify-between text-[10px] text-indigo-600 font-mono bg-indigo-950/30 flex-shrink-0">
-          <span>{footerLeft}</span>
-          <span>{rows.length} assets</span>
-        </footer>
-      )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
     </section>
   );
 }
 
-// ─── Connection Banner ─────────────────────────────────────────────────────────
+export function MarketTerminal() {
+  const [tab, setTab] = useState<TabId>('news');
+  const [watchlist, setWatchlist] = useState<string[]>(loadWatchlist);
+  const [onlyWatch, setOnlyWatch] = useState(false);
 
-function ConnectionBanner() {
-  const status = useLivePriceStore(selectConnectionStatus);
-  if (status === 'connected') return null;
+  const crypto = useMarketQuotes('crypto', CRYPTO_SYMBOLS, { currency: 'USD' });
+  const idx = useMarketQuotes('yahoo', IDX_SYMBOLS);
+  const us = useMarketQuotes('yahoo', US_SYMBOLS);
+  const fx = useMarketQuotes('yahoo', FX_SYMBOLS);
 
-  const cfg: Record<string, { label: string; cls: string; Icon: typeof Wifi }> = {
-    connecting:   { label: 'Connecting to Binance WebSocket...', cls: 'text-amber-400 bg-amber-500/10 border-amber-700/30', Icon: Wifi },
-    disconnected: { label: 'WebSocket disconnected. Retrying...', cls: 'text-indigo-400 bg-indigo-900/30 border-indigo-800/40', Icon: WifiOff },
-    error:        { label: 'WebSocket error. Live feed unavailable.', cls: 'text-red-400 bg-red-500/10 border-red-800/30', Icon: WifiOff },
+  useEffect(() => {
+    try { localStorage.setItem(WATCH_KEY, JSON.stringify(watchlist)); } catch { /* storage unavailable */ }
+  }, [watchlist]);
+
+  const toggleWatch = (symbol: string) => {
+    const key = symbol.toUpperCase();
+    setWatchlist((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]));
   };
-  const c = cfg[status] ?? cfg['disconnected'];
-  const { Icon } = c;
 
-  return (
-    <div className={`flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-xs font-mono ${c.cls}`}>
-      <Icon className="w-3.5 h-3.5 flex-shrink-0" />
-      {c.label}
-    </div>
-  );
-}
+  const refreshing = crypto.isRefreshing || idx.isRefreshing || us.isRefreshing || fx.isRefreshing;
+  const loadingAny = crypto.isLoading || idx.isLoading || us.isLoading || fx.isLoading;
 
-// ─── Internal Tab Bar ─────────────────────────────────────────────────────────
+  const refreshAll = () => {
+    crypto.refresh();
+    idx.refresh();
+    us.refresh();
+    fx.refresh();
+  };
 
-const TABS: { id: TabId; icon: React.ReactNode; label: string }[] = [
-  { id: 'News',               icon: <Newspaper className="w-3.5 h-3.5" />,  label: 'News'         },
-  { id: 'Crypto',             icon: <Coins className="w-3.5 h-3.5" />,      label: 'Crypto'       },
-  { id: 'Stocks',             icon: <Landmark className="w-3.5 h-3.5" />,   label: 'Stocks'       },
-  { id: 'Forex & Commodities',icon: <Globe2 className="w-3.5 h-3.5" />,     label: 'Forex & Commo'},
-];
+  const lastUpdated = useMemo(() => {
+    const stamps = [crypto.lastUpdated, idx.lastUpdated, us.lastUpdated, fx.lastUpdated].filter((v): v is number => v != null);
+    return stamps.length > 0 ? Math.max(...stamps) : null;
+  }, [crypto.lastUpdated, idx.lastUpdated, us.lastUpdated, fx.lastUpdated]);
 
-function TabBar({ active, onChange }: { active: TabId; onChange: (t: TabId) => void }) {
-  return (
-    <nav
-      className="flex items-center gap-0.5 overflow-x-auto no-scrollbar border-b border-indigo-900/40"
-      aria-label="Market sections"
-    >
-      {TABS.map((t) => {
-        const isActive = active === t.id;
-        return (
-          <button
-            key={t.id}
-            onClick={() => onChange(t.id)}
-            className={`
-              flex items-center gap-1.5 px-4 py-3 text-xs font-semibold whitespace-nowrap
-              border-b-2 transition-all duration-150 -mb-px
-              ${isActive
-                ? 'border-indigo-500 text-indigo-300 bg-indigo-900/20'
-                : 'border-transparent text-indigo-500 hover:text-indigo-300 hover:bg-indigo-900/10'}
-            `}
-          >
-            <span className={isActive ? 'text-indigo-400' : 'text-indigo-600'}>{t.icon}</span>
-            {t.label}
-          </button>
-        );
-      })}
-    </nav>
-  );
-}
+  const tickers = useMemo(() => {
+    const items: Array<{ key: string; code: string; quote?: MarketQuote; tab: TabId }> = [
+      { key: 'BTC', code: 'BTC', quote: crypto.quotes.BTC, tab: 'crypto' },
+      { key: 'ETH', code: 'ETH', quote: crypto.quotes.ETH, tab: 'crypto' },
+      { key: 'SOL', code: 'SOL', quote: crypto.quotes.SOL, tab: 'crypto' },
+      { key: 'GC=F', code: 'XAU/USD', quote: fx.quotes['GC=F'], tab: 'fx' },
+      { key: 'IDR=X', code: 'USD/IDR', quote: fx.quotes['IDR=X'], tab: 'fx' },
+      { key: '^JKSE', code: 'IHSG', quote: idx.quotes['^JKSE'], tab: 'stocks' },
+    ];
+    return items;
+  }, [crypto.quotes, fx.quotes, idx.quotes]);
 
-// ─── Ticker Strip ─────────────────────────────────────────────────────────────
-
-function TickerStrip({ cryptoRows }: { cryptoRows: Row[] }) {
-  const items = [
-    ...cryptoRows.slice(0, 4).map((r) => ({
-      label: r.symbol, value: r.priceText, change: r.changePct, live: r.source === 'LIVE',
-    })),
-    { label: 'XAU/USD', value: '$2,150.30', change: 0.42,  live: false },
-    { label: 'USD/IDR', value: '15,820',    change: 0.15,  live: false },
+  const tabOptions: ReadonlyArray<{ value: TabId; label: string }> = [
+    { value: 'news', label: 'Berita' },
+    { value: 'crypto', label: 'Crypto' },
+    { value: 'stocks', label: 'Saham' },
+    { value: 'fx', label: 'Forex & Komoditas' },
   ];
+
+  const activeError = tab === 'crypto'
+    ? crypto.error
+    : tab === 'stocks'
+      ? (idx.error ?? us.error)
+      : tab === 'fx'
+        ? fx.error
+        : null;
+
+  const activeLoading = tab === 'crypto'
+    ? crypto.isLoading && Object.keys(crypto.quotes).length === 0
+    : tab === 'stocks'
+      ? (idx.isLoading || us.isLoading) && Object.keys(idx.quotes).length === 0 && Object.keys(us.quotes).length === 0
+      : tab === 'fx'
+        ? fx.isLoading && Object.keys(fx.quotes).length === 0
+        : false;
+
   return (
-    <div className="flex flex-wrap gap-2">
-      {items.map((it) => (
-        <div
-          key={it.label}
-          className="flex items-center gap-2 bg-[#131127] border border-indigo-900/40 rounded-xl px-3 py-2"
-        >
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-mono font-bold text-indigo-300">{it.label}</span>
-              {it.live && <LivePing />}
-            </div>
-            <div className="text-xs font-mono font-semibold text-indigo-100 tabular-nums mt-0.5">
-              {it.value}
-            </div>
-          </div>
-          <ChangeBadge value={it.change} />
+    <div className="mx-auto max-w-[1120px] pb-10">
+      <PageHeader
+        title="Pasar"
+        subtitle="Harga live saham, crypto, valas & komoditas"
+        actions={
+          <IconButton onClick={refreshAll} aria-label="Perbarui harga pasar" disabled={refreshing}>
+            <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+          </IconButton>
+        }
+      />
+
+      <div className="space-y-5 px-4 sm:px-6 lg:px-8">
+        {/* Live ticker strip */}
+        <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+          {tickers.map((item) => {
+            const q = item.quote;
+            const up = (q?.changePercent ?? 0) > 0;
+            const down = (q?.changePercent ?? 0) < 0;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setTab(item.tab)}
+                className="flex min-w-[140px] flex-shrink-0 flex-col items-start rounded-[16px] border border-hairline bg-surface px-4 py-3 text-left transition-colors hover:bg-[#232325]"
+              >
+                <span className="text-[12px] font-semibold text-muted">{item.code}</span>
+                <span className="mt-0.5 text-[16px] font-semibold text-ink tabular">
+                  {q ? formatNativePrice(q.price, q.currency) : (activeLoading ? '…' : '—')}
+                </span>
+                <span className={`mt-0.5 text-[12px] font-medium tabular ${up ? 'text-positive' : down ? 'text-negative' : 'text-faint'}`}>
+                  {q ? `${up ? '+' : down ? '−' : ''}${Math.abs(q.changePercent).toFixed(2)}%` : 'menunggu data'}
+                </span>
+              </button>
+            );
+          })}
         </div>
-      ))}
+
+        {/* Tabs + status */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SegmentedControl options={tabOptions} value={tab} onChange={setTab} />
+          <div className="flex items-center gap-2">
+            {tab !== 'news' && watchlist.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyWatch((v) => !v)}
+                aria-pressed={onlyWatch}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                  onlyWatch ? 'bg-gold/15 text-gold' : 'bg-surface-2 text-muted hover:text-ink'
+                }`}
+              >
+                <Star size={13} fill={onlyWatch ? 'currentColor' : 'none'} /> Favorit
+              </button>
+            )}
+            {tab !== 'news' && (
+              <span className="text-[12px] text-faint tabular">
+                {loadingAny && !lastUpdated
+                  ? 'Memuat…'
+                  : lastUpdated
+                    ? `Diperbarui ${new Date(lastUpdated).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+                    : ''}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {activeError && tab !== 'news' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] bg-warning/10 px-4 py-3 text-[13px] text-warning">
+            <span>{activeError}</span>
+            <button type="button" onClick={refreshAll} className="font-semibold underline underline-offset-2">Coba lagi</button>
+          </div>
+        )}
+
+        {tab === 'news' && <MarketNews />}
+
+        {tab !== 'news' && activeLoading && (
+          <Card className="space-y-4 p-5">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="flex items-center gap-3">
+                <Skeleton className="h-9 w-9 rounded-full" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-3.5 w-24" />
+                  <Skeleton className="h-3 w-40" />
+                </div>
+                <Skeleton className="h-4 w-24" />
+              </div>
+            ))}
+          </Card>
+        )}
+
+        {tab === 'crypto' && !activeLoading && (
+          <>
+            <QuoteList
+              title="Crypto"
+              instruments={CRYPTO}
+              quotes={crypto.quotes}
+              watchlist={watchlist}
+              onToggleWatch={toggleWatch}
+              showWatchFilter
+              onlyWatch={onlyWatch}
+            />
+            <p className="px-1 text-[12px] text-faint">Harga indikatif dalam USD dari CoinGecko, diperbarui otomatis tiap 30 detik.</p>
+          </>
+        )}
+
+        {tab === 'stocks' && !activeLoading && (
+          <>
+            <QuoteList
+              title="Bursa Indonesia (IDX)"
+              instruments={IDX}
+              quotes={idx.quotes}
+              watchlist={watchlist}
+              onToggleWatch={toggleWatch}
+              showWatchFilter
+              onlyWatch={onlyWatch}
+            />
+            <QuoteList
+              title="Amerika Serikat"
+              instruments={US}
+              quotes={us.quotes}
+              watchlist={watchlist}
+              onToggleWatch={toggleWatch}
+              showWatchFilter
+              onlyWatch={onlyWatch}
+            />
+            <p className="px-1 text-[12px] text-faint">Harga dari Yahoo Finance (mata uang asli masing-masing bursa), diperbarui otomatis tiap 30 detik.</p>
+          </>
+        )}
+
+        {tab === 'fx' && !activeLoading && (
+          <>
+            <QuoteList
+              title="Valas & Komoditas"
+              instruments={FX}
+              quotes={fx.quotes}
+              watchlist={watchlist}
+              onToggleWatch={toggleWatch}
+              showWatchFilter
+              onlyWatch={onlyWatch}
+            />
+            <p className="px-1 text-[12px] text-faint">Kontrak berjangka dan kurs dari Yahoo Finance. Harga dapat tertunda beberapa menit.</p>
+          </>
+        )}
+      </div>
     </div>
   );
 }
-
-// ─── Main Component ───────────────────────────────────────────────────────────
-
-export const MarketTerminal: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<TabId>('News');
-
-  useBinanceTicker([...CRYPTO_SYMBOLS]);
-  const livePrices = useLivePriceStore((state) => state.prices);
-
-  const cryptoRows: Row[] = CRYPTO_DEF.map((def) => {
-    const d = livePrices[def.wsKey];
-    const isLive = !!d && d.price > 0;
-    const priceText = isLive
-      ? `$${d.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-      : '—';
-    return {
-      symbol:    def.symbol,
-      name:      def.name,
-      priceText,
-      changePct: d?.changePercent24h ?? 0,
-      meta:      def.meta,
-      source:    isLive ? 'LIVE' : 'MOCK',
-      flash:     d?.flashDirection ?? null,
-    };
-  });
-
-  const cryptoIsLive = cryptoRows.some((r) => r.source === 'LIVE');
-
-  return (
-    <div className="w-full max-w-7xl mx-auto p-4 md:p-6 text-white space-y-5">
-
-      {/* Page header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <TrendingUp className="w-3.5 h-3.5 text-indigo-500" />
-            <span className="text-[10px] font-mono text-indigo-500 tracking-widest uppercase">
-              OmniWealth Terminal
-            </span>
-          </div>
-          <h1 className="text-2xl md:text-3xl font-black text-indigo-100 tracking-tight leading-none">
-            Market Screener
-          </h1>
-        </div>
-        <ConnectionBanner />
-      </div>
-
-      {/* Ticker strip */}
-      <TickerStrip cryptoRows={cryptoRows} />
-
-      {/* Main terminal shell */}
-      <div className="bg-[#131127] border border-indigo-900/40 rounded-2xl shadow-xl overflow-hidden">
-        <TabBar active={activeTab} onChange={setActiveTab} />
-
-        <div className="p-4 md:p-6">
-          {activeTab === 'News' && <MarketNews />}
-
-          {activeTab === 'Crypto' && (
-            <TerminalCard
-              title="Global Crypto"
-              icon={<Coins className="w-4 h-4" />}
-              rows={cryptoRows}
-              footerLeft="Binance WebSocket"
-              footerRight="24h rolling"
-              liveSource={cryptoIsLive}
-              fullWidth
-            />
-          )}
-
-          {activeTab === 'Stocks' && (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-              <TerminalCard
-                title="Indonesian Stocks (IHSG)"
-                icon={<Landmark className="w-4 h-4" />}
-                rows={IHSG_ROWS}
-                footerLeft="IDX selected"
-                footerRight=""
-              />
-              <TerminalCard
-                title="US Equities"
-                icon={<LineChart className="w-4 h-4" />}
-                rows={US_ROWS}
-                footerLeft="NYSE / NASDAQ"
-                footerRight=""
-              />
-            </div>
-          )}
-
-          {activeTab === 'Forex & Commodities' && (
-            <TerminalCard
-              title="Forex & Commodities"
-              icon={<Globe2 className="w-4 h-4" />}
-              rows={FX_ROWS}
-              footerLeft="FX / Metals / Energy"
-              footerRight=""
-              fullWidth
-            />
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
 
 export default MarketTerminal;

@@ -257,15 +257,31 @@ export const useFiatStore = create<FiatState>()(
       removeTransaction: async (id) => {
         const user = useAuthStore.getState().user;
         if (!user) return;
+
+        // Transfers create a paired row (debit on source + "Transfer In" credit
+        // on destination). Deleting either side removes the pair to keep
+        // balances consistent.
+        const transactions = get().transactions;
+        const target = transactions.find((t) => t.id === id);
+        if (!target) return;
+        const isMirror = target.type === 'INCOME' && target.category === 'Transfer In';
+        const pair = transactions.find((t) => {
+          if (t.id === target.id || t.amount !== target.amount || t.date !== target.date) return false;
+          if (target.type === 'TRANSFER') return t.category === 'Transfer In';
+          if (isMirror) return t.type === 'TRANSFER' && t.transfer_to_account_id === target.bank_account_id;
+          return false;
+        });
+        const ids = pair ? [target.id, pair.id] : [target.id];
+
         if (isSupabaseConfigured) {
           const { error } = await supabase
             .from('transactions')
             .delete()
-            .eq('id', id)
+            .in('id', ids)
             .eq('user_id', user.id);
           if (error) return;
         }
-        set((state) => ({ transactions: state.transactions.filter((t) => t.id !== id) }));
+        set((state) => ({ transactions: state.transactions.filter((t) => !ids.includes(t.id)) }));
       },
 
       // ── upsertBudget ────────────────────────────────────────

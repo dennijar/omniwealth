@@ -41,12 +41,12 @@ function scoreMetric(value: number, thresholds: [number, number, number]): numbe
 
 // Allocation colors
 const ALLOCATION_COLORS: Record<string, string> = {
-  'Cash & Banks':  '#6366F1',
-  'Stocks':        '#3B82F6',
-  'Crypto':        '#F59E0B',
-  'Real Estate':   '#10B981',
-  'Mutual Funds':  '#8B5CF6',
-  'Commodities':   '#EF4444',
+  'Cash & Banks':  '#0A84FF',
+  'Stocks':        '#5E5CE6',
+  'Crypto':        '#FF9F0A',
+  'Real Estate':   '#30D158',
+  'Mutual Funds':  '#BF5AF2',
+  'Commodities':   '#FF375F',
 };
 
 // ── Store ─────────────────────────────────────────────────────

@@ -19,31 +19,31 @@ import type {
   AssetClass,
   EnrichedAsset,
   AssetStatus,
-  CoinGeckoPriceResponse,
   MarketSyncResponse,
 } from '../types/market';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
-// ── CoinGecko Symbol → Coin ID Map ───────────────────────────
-const COINGECKO_ID_MAP: Record<string, string> = {
-  BTC: 'bitcoin',
-  ETH: 'ethereum',
-  BNB: 'binancecoin',
-  SOL: 'solana',
-  ADA: 'cardano',
-  DOGE: 'dogecoin',
-  MATIC: 'matic-network',
-  AVAX: 'avalanche-2',
-  DOT: 'polkadot',
-  LINK: 'chainlink',
-  UNI: 'uniswap',
-  XRP: 'ripple',
-  LTC: 'litecoin',
-  ATOM: 'cosmos',
-};
+interface MarketApiQuote {
+  symbol?: string;
+  price?: number;
+  currency?: string;
+  error?: string;
+}
 
-// ── IDR Exchange Rate — shared fallback constant (services/api.ts) ──
+/**
+ * Normalise a user-entered ticker for Yahoo Finance.
+ *   BBCA (IDR)  → BBCA.JK
+ *   bbca.jk     → BBCA.JK
+ *   AAPL / ^JKSE / GC=F / IDR=X are kept as-is
+ */
+export function normalizeYahooSymbol(asset: Pick<Asset, 'symbol' | 'currency' | 'asset_class'>): string | null {
+  const raw = asset.symbol?.trim().toUpperCase();
+  if (!raw) return null;
+  if (/[.=^]/.test(raw) || raw.includes('-')) return raw;
+  if (asset.currency === 'IDR' && asset.asset_class === 'STOCK') return `${raw}.JK`;
+  return raw;
+}
 
 // ── USD → IDR Decimal-precise converter ──────────────────────
 function usdToIdr(usdPrice: number, rate: number = USD_TO_IDR_FALLBACK): Decimal {
@@ -83,101 +83,73 @@ function buildEnrichedAsset(
   };
 }
 
-// ── CRYPTO: Fetch from CoinGecko public API ───────────────────
+// ── CRYPTO: Fetch via same-origin /api/market (CoinGecko → Yahoo fallback) ──
 async function fetchCryptoPrices(
   assets: Asset[],
 ): Promise<Map<string, { priceIdr: Decimal; source: AssetStatus }>> {
   const result = new Map<string, { priceIdr: Decimal; source: AssetStatus }>();
 
-  const symbols = assets
-    .map((a) => a.symbol?.toUpperCase() ?? '')
-    .filter(Boolean);
+  const withSymbol = assets.filter((a) => Boolean(a.symbol?.trim()));
+  if (withSymbol.length === 0) return result;
 
-  const coinIds = symbols
-    .map((s) => COINGECKO_ID_MAP[s])
-    .filter(Boolean);
-
-  if (coinIds.length === 0) return result;
-
-  try {
-    const url = new URL('https://api.coingecko.com/api/v3/simple/price');
-    url.searchParams.set('ids', coinIds.join(','));
-    url.searchParams.set('vs_currencies', 'idr,usd');
-    url.searchParams.set('include_24hr_change', 'true');
-
-    const res = await fetch(url.toString(), {
-      signal: AbortSignal.timeout(8_000),
-      headers: { Accept: 'application/json' },
-    });
-
-    if (!res.ok) throw new Error(`CoinGecko HTTP ${res.status}`);
-
-    const data: CoinGeckoPriceResponse = await res.json();
-
-    for (const asset of assets) {
-      const sym    = asset.symbol?.toUpperCase() ?? '';
-      const coinId = COINGECKO_ID_MAP[sym];
-      if (!coinId || !data[coinId]) continue;
-
-      const priceIdr = data[coinId].idr
-        ? new Decimal(data[coinId].idr!)
-        : data[coinId].usd
-        ? usdToIdr(data[coinId].usd!)
-        : null;
-
-      if (priceIdr) {
+  await Promise.allSettled(
+    withSymbol.map(async (asset) => {
+      try {
+        const symbol = asset.symbol!.trim().toUpperCase();
+        const params = new URLSearchParams({ source: 'crypto', symbol, currency: 'IDR' });
+        const res = await fetch(`/api/market?${params.toString()}`, {
+          signal: AbortSignal.timeout(10_000),
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) throw new Error(`market API HTTP ${res.status}`);
+        const json = await res.json() as MarketApiQuote;
+        if (typeof json.price !== 'number' || !Number.isFinite(json.price) || json.price <= 0) {
+          throw new Error('No price in response');
+        }
+        const priceIdr = (json.currency ?? 'IDR').toUpperCase() === 'IDR'
+          ? new Decimal(json.price)
+          : usdToIdr(json.price);
         result.set(asset.id, { priceIdr, source: 'live' });
+      } catch {
+        // Leave entry absent → main loop falls back to cached price
       }
-    }
-  } catch {
-    // Graceful fallback — will be handled in main loop
-  }
+    }),
+  );
 
   return result;
 }
 
-// ── STOCK: Fetch via same-origin serverless Yahoo Finance proxy ─────────
-// Yahoo Finance does not provide a supported public browser API. The app calls
-// /api/market server-side so the browser avoids CORS and can fall back cleanly.
+// ── STOCK: Fetch via same-origin /api/market (Yahoo Finance proxy) ─────────
 async function fetchStockPrices(
   assets: Asset[],
 ): Promise<Map<string, { priceIdr: Decimal; source: AssetStatus }>> {
   const result = new Map<string, { priceIdr: Decimal; source: AssetStatus }>();
 
-  const symbols = assets.map((a) => a.symbol).filter(Boolean) as string[];
-  if (symbols.length === 0) return result;
-
   await Promise.allSettled(
-    symbols.map(async (symbol) => {
-      const asset = assets.find((a) => a.symbol === symbol)!;
+    assets.map(async (asset) => {
+      const symbol = normalizeYahooSymbol(asset);
+      if (!symbol) return;
       try {
-        const params = new URLSearchParams({
-          source: 'yahoo',
-          symbol,
-        });
+        const params = new URLSearchParams({ source: 'yahoo', symbol });
         const res = await fetch(`/api/market?${params.toString()}`, {
-          signal: AbortSignal.timeout(8_000),
+          signal: AbortSignal.timeout(10_000),
           headers: { Accept: 'application/json' },
         });
 
         if (!res.ok) throw new Error(`Yahoo proxy HTTP ${res.status}`);
 
-        const json = await res.json() as {
-          price?: number;
-          currency?: string;
-        };
+        const json = await res.json() as MarketApiQuote;
         const rawPrice = json.price;
-
-        if (rawPrice == null) throw new Error('No price in response');
+        if (typeof rawPrice !== 'number' || !Number.isFinite(rawPrice)) {
+          throw new Error('No price in response');
+        }
 
         const currency = (json.currency ?? asset.currency ?? 'IDR').toUpperCase();
-        const priceIdr  = currency === 'IDR'
+        const priceIdr = currency === 'IDR'
           ? new Decimal(rawPrice)
           : usdToIdr(rawPrice);
 
-        if (priceIdr) {
-          result.set(asset.id, { priceIdr, source: 'live' });
-        }
+        result.set(asset.id, { priceIdr, source: 'live' });
       } catch {
         // Leave entry absent → main loop falls back to cache
       }

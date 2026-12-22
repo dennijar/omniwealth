@@ -68,6 +68,42 @@ describe('local mode stores (no Supabase env)', () => {
     expect(items[0].title).toMatch(/Dining/);
   });
 
+  it('creates a transfer pair and removes both rows when one side is deleted', async () => {
+    const { useAuthStore } = await import('./useAuthStore');
+    const { useFiatStore } = await import('./useFiatStore');
+
+    useAuthStore.setState({
+      user: { id: 'local-test', email: 'tamu@omniwealth.local' } as unknown as User,
+    });
+    useFiatStore.setState({ bankAccounts: [], transactions: [], budgets: [] });
+
+    const source = await useFiatStore.getState().addBankAccount({
+      bank_name: 'BCA', initial_balance: 1_000_000, currency: 'IDR', color: '#0066AE', icon: 'B',
+    });
+    const target = await useFiatStore.getState().addBankAccount({
+      bank_name: 'Mandiri', initial_balance: 0, currency: 'IDR', color: '#003D7A', icon: 'M',
+    });
+
+    const result = await useFiatStore.getState().addTransaction({
+      bank_account_id: source!.id,
+      type: 'TRANSFER',
+      category: 'Transfer',
+      amount: 250_000,
+      date: new Date().toISOString(),
+      transfer_to_account_id: target!.id,
+    });
+
+    expect(result.success).toBe(true);
+    expect(useFiatStore.getState().transactions).toHaveLength(2);
+    expect(useFiatStore.getState().getBalanceByBank(source!.id)).toBe(750_000);
+    expect(useFiatStore.getState().getBalanceByBank(target!.id)).toBe(250_000);
+
+    await useFiatStore.getState().removeTransaction(result.transaction!.id);
+    expect(useFiatStore.getState().transactions).toHaveLength(0);
+    expect(useFiatStore.getState().getBalanceByBank(source!.id)).toBe(1_000_000);
+    expect(useFiatStore.getState().getBalanceByBank(target!.id)).toBe(0);
+  });
+
   it('adds an investment asset locally without a backend', async () => {
     const { useAuthStore } = await import('./useAuthStore');
     const { useMarketStore } = await import('./useMarketStore');

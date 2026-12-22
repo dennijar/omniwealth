@@ -1,15 +1,18 @@
 # 💎 OmniWealth
 
-Multi-asset wealth management PWA — fiat ledger, investment portfolio with live
-market prices, budgeting, rule-based financial insights, and a notification
-center (in-app, browser/mobile push, email).
+Multi-asset wealth manager PWA — kas & bank, portofolio investasi dengan harga
+pasar **live**, anggaran, wawasan finansial otomatis, dan pusat notifikasi
+(in-app, push browser/HP, email).
 
-Built with **React 19 + Vite + TypeScript (strict) + Tailwind + Zustand + Supabase**.
+Antarmuka memakai bahasa desain ala Apple: permukaan netral gelap, satu warna
+aksen (biru), garis pemisah tipis, tipografi sistem, kontrol segmented, sheet
+bawah di mobile, dan angka tabular untuk uang.
+
+Stack: **React 19 + Vite + TypeScript (strict) + Tailwind 4 + Zustand + Supabase**.
 
 > **Dua mode jalan:**
-> - **Mode lokal (default, tanpa setup)** — aplikasi langsung berfungsi: login
->   lokal/tamu, data tersimpan di `localStorage` perangkat. Cocok untuk mencoba
->   dan memakai offline.
+> - **Mode lokal (default, tanpa setup)** — langsung berfungsi: login
+>   lokal/tamu, data tersimpan di `localStorage` perangkat.
 > - **Mode cloud (Supabase)** — login email/Google sungguhan + database yang
 >   sama untuk HP dan laptop (sinkron antar perangkat). Aktif otomatis begitu
 >   `VITE_SUPABASE_URL` dan `VITE_SUPABASE_ANON_KEY` diisi di `.env.local`.
@@ -23,58 +26,96 @@ npm install
 npm run dev        # http://localhost:5173 — mode lokal langsung jalan
 ```
 
-Di halaman login kamu bisa langsung klik **"Masuk sebagai Tamu"**, atau
-Sign Up dengan email + password lokal (disimpan di perangkat ini saja).
+Di halaman login klik **"Masuk sebagai Tamu"**, atau daftar dengan email +
+password lokal (tersimpan di perangkat ini saja).
 
 ### Mengaktifkan mode cloud (sinkron HP ↔ laptop)
 
 1. Buat project gratis di [supabase.com](https://supabase.com).
-2. Buka **SQL Editor**, jalankan isi [`schema.sql`](schema.sql) (idempotent,
-   termasuk RLS, CHECK constraints, composite FK, dan index).
-   - Catatan: jika database pernah memakai revisi schema lama, review dulu
-     migration-nya sebelum menjalankan ulang.
-3. Aktifkan provider **Email/Password** (dan Google bila mau) di Authentication.
-4. Salin `.env.example` → `.env.local`, isi:
-   ```dotenv
-   VITE_SUPABASE_URL=https://<project-ref>.supabase.co
-   VITE_SUPABASE_ANON_KEY=<anon/publishable key>
-   ```
-5. Restart `npm run dev`. Login/daftar dengan akun yang sama di laptop dan HP
-   (lewat URL HTTPS hasil deploy) — keduanya membaca database yang sama.
-6. Deploy: `npm run build` lalu deploy ke Vercel (folder `api/` otomatis jadi
-   serverless functions; `vercel.json` sudah mengatur SPA fallback).
+2. Jalankan isi [`schema.sql`](schema.sql) di **SQL Editor** (idempotent: RLS,
+   CHECK constraints, composite FK, index). Jika database memakai schema lama,
+   review migration-nya dulu.
+3. Aktifkan provider **Email/Password** (dan Google bila mau).
+4. Salin `.env.example` → `.env.local`, isi `VITE_SUPABASE_URL` dan
+   `VITE_SUPABASE_ANON_KEY`.
+5. Restart `npm run dev`, lalu login dengan akun yang sama di laptop dan HP
+   (lewat URL HTTPS hasil deploy).
+6. Deploy: `npm run build`, deploy ke Vercel (`api/` otomatis jadi serverless
+   functions, `vercel.json` mengatur SPA fallback).
 
-**Cara kerja sinkron:** setiap perubahan (rekening, transaksi, budget, aset)
-ditulis ke Supabase; aplikasi menyegarkan data saat tab kembali fokus/online
-dan setiap 60 detik saat tab terlihat, jadi perubahan di HP muncul di laptop
-tanpa reload manual.
+Sinkron berjalan saat data ditulis, saat tab kembali fokus/online, dan polling
+60 detik selama tab terlihat.
 
-> ⚠️ Jangan pernah memakai ulang kredensial Supabase yang pernah bocor di
-> riwayat Git. Buat project/key baru.
+> ⚠️ Jangan pakai ulang kredensial Supabase yang pernah bocor di riwayat Git.
 
 ---
 
-## Notifikasi (in-app, mobile/browser push, email)
+## Data pasar live (saham, crypto, valas, komoditas)
 
-Buka menu **Notifikasi** (ikon lonceng) atau `/notifications`.
+Semua data pasar diambil lewat proxy same-origin **`/api/market`**:
+
+| Kelas | Sumber | Catatan |
+| --- | --- | --- |
+| Saham IDX | Yahoo Finance | Tulis `BBCA` → otomatis `BBCA.JK` |
+| Saham AS | Yahoo Finance | `AAPL`, `NVDA`, dst — harga asli USD |
+| Crypto | CoinGecko (fallback Yahoo `SYMBOL-USD`) | Portofolio dikonversi ke IDR |
+| Valas & komoditas | Yahoo Finance | `GC=F`, `CL=F`, `IDR=X`, `EURUSD=X`, dst |
+| Berita | RSS Yahoo Finance, MarketWatch, CNBC, Cointelegraph | Gagal semua → 503 → UI menampilkan feed **SIMULASI** berlabel jelas |
+
+- `api/market.ts` mendukung batch (`?symbols=A,B,C`), validasi simbol,
+  cache 20 detik, dan fallback host Yahoo (`query1` → `query2`).
+- `vite.config.ts` menyertakan plugin dev yang menjalankan handler `api/*.ts`
+  langsung di `vite dev`, jadi `/api/market`, `/api/news`, `/api/notify`
+  berperilaku sama saat lokal dan di Vercel.
+- Halaman **Pasar** menampilkan ticker live, tab Crypto / Saham (IDX & AS) /
+  Forex & Komoditas, favorit (bintang, tersimpan di localStorage), refresh
+  manual, dan auto-refresh tiap 30 detik.
+- Halaman **Investasi** memperbarui harga portofolio saat dibuka, tiap 60 detik,
+  dan lewat tombol refresh; aset yang gagal diambil memakai harga terakhir
+  (badge `Cache`) dan ditampilkan peringatan.
+
+---
+
+## Notifikasi
+
+Buka menu **Notifikasi** (ikon lonceng di top bar mobile / sidebar desktop).
 
 | Kanal | Cara kerja | Syarat |
 | --- | --- | --- |
-| In-app | Selalu aktif. Notifikasi tersimpan di perangkat (riwayat, tandai dibaca, hapus). | — |
-| Push browser / HP | `Notification API` + service worker PWA (`showNotification`). | Klik **Izinkan notifikasi browser**; di HP buka lewat **HTTPS** dan *Add to Home Screen* |
-| Email | `POST /api/notify` → Resend API, dipicu saat notifikasi baru dibuat & email diaktifkan. | Set `RESEND_API_KEY` + `NOTIFY_FROM_EMAIL` di Environment Variables server |
+| In-app | Selalu aktif: riwayat, filter belum dibaca, tandai dibaca, hapus. | — |
+| Push browser / HP | Notification API + service worker PWA (`showNotification`). | Klik **Izinkan notifikasi browser**; di HP buka via **HTTPS** lalu *Add to Home Screen* |
+| Email | `POST /api/notify` → Resend API. | Set `RESEND_API_KEY` + `NOTIFY_FROM_EMAIL` di server |
 
-Notifikasi otomatis yang tersedia saat ini:
+Notifikasi otomatis: anggaran kategori **≥ 80%** dan **terlampaui** saat
+mencatat pengeluaran, aset ditambahkan / posisi ditambah, onboarding selesai,
+dan notifikasi tes.
 
-- Anggaran kategori **≥ 80%** ("hampir habis") dan **terlampaui** saat mencatat pengeluaran.
-- Aset investasi ditambahkan / posisi ditambah (VWAP).
-- Onboarding selesai & notifikasi tes.
+Batasan jujur: push & email dipicu saat aplikasi terbuka (belum background push
+Web VAPID). Tanpa `RESEND_API_KEY`, email menampilkan pesan "belum
+dikonfigurasi" dan notifikasi in-app tetap jalan.
 
-Batasan jujur: push & email dikirim dari aplikasi yang sedang terbuka (bukan
-background push server-side). Untuk push latar belakang penuh dibutuhkan Web
-Push (VAPID) + backend pengirim — bisa ditambahkan berikutnya di atas
-subscription service worker yang sudah disiapkan. Tanpa `RESEND_API_KEY`, email
-menampilkan pesan "belum dikonfigurasi" dan notifikasi in-app tetap jalan.
+---
+
+## Fitur
+
+- Login lokal/tamu (offline) atau Supabase (cloud, sinkron antar perangkat).
+- Onboarding 4 langkah (pemasukan bulanan, rekening utama, saldo awal).
+- **Ringkasan**: kekayaan bersih, alokasi aset, arus kas bulan ini, anggaran,
+  transaksi terbaru, skor & tip wawasan.
+- **Kas & Bank**: tambah/hapus rekening, catat pemasukan/pengeluaran/transfer
+  (transfer membuat pasangan baris dan terhapus berpasangan), anggaran bulanan
+  per kategori (tambah/ubah/hapus), navigasi bulan, notifikasi anggaran.
+- **Investasi**: tambah/hapus aset (saham, crypto, properti, komoditas, reksa
+  dana), cek harga live sebelum simpan, badge sumber harga (Live/Cache/Manual),
+  ubah valuasi manual, filter kelas, PnL & return.
+- **Pasar**: harga live + berita pasar nyata + favorit.
+- **Wawasan**: skor finansial, dana darurat, laju pengeluaran, proyeksi
+  kekayaan, deteksi langganan berulang, inflasi gaya hidup.
+- **Notifikasi**: pusat notifikasi + push browser/HP + email.
+- **Pengaturan**: mata uang tampilan Rp/$ (benar-benar mengonversi angka),
+  ekspor JSON, logout, reset data (lokal/server), info mode.
+- PWA, aksesibilitas (fokus terlihat, aria, sheet Esc/backdrop), reduced
+  motion, responsif mobile dengan bottom tab bar 5 item.
 
 ---
 
@@ -82,54 +123,37 @@ menampilkan pesan "belum dikonfigurasi" dan notifikasi in-app tetap jalan.
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Vite dev server (http://localhost:5173) |
+| `npm run dev` | Vite dev server + API lokal (`/api/*`) |
 | `npm run build` | Production build (PWA + service worker) |
 | `npm run preview` | Preview hasil build |
-| `npm run typecheck` | `tsc --noEmit` under `strict` mode |
-| `npm run lint` | ESLint (flat config, incl. react-hooks rules) |
-| `npm test` | Vitest unit tests (validasi, news mapping, local auth, notifikasi) |
-| `npm run ci` | typecheck + lint + test + build (what CI runs) |
+| `npm run typecheck` | `tsc --noEmit` strict |
+| `npm run lint` | ESLint |
+| `npm test` | Vitest unit tests |
+| `npm run ci` | typecheck + lint + test + build |
 
 ---
 
-## Architecture
+## Struktur
 
 ```
-api/            Vercel serverless proxies
-                  market.ts  → Yahoo Finance / Binance quotes (keys server-side)
-                  news.ts    → Yahoo Finance + CoinDesk RSS
-                  notify.ts  → kirim email notifikasi via Resend (server-side key)
-schema.sql      Supabase DDL: tables + RLS + CHECK constraints + indexes (idempotent)
+api/            serverless handlers (juga jalan di vite dev)
+                  market.ts  → Yahoo Finance (saham/valas/komoditas) + CoinGecko (crypto)
+                  news.ts    → RSS Yahoo Finance, MarketWatch, CNBC, Cointelegraph
+                  notify.ts  → email notifikasi via Resend
+schema.sql      Supabase DDL: tables + RLS + CHECK + composite FK + indexes
 src/
-  lib/          supabase.ts (mode lokal/cloud), localAuth.ts, validate.ts, insightEngine.ts
-  store/        Zustand stores — app (prefs/reset/logout), auth, fiat ledger,
-                portfolio (Supabase-backed), live prices (Binance WS), notifications,
-                computed views (net worth & insights are pure "DB views")
-  hooks/        useNewsFeed (real /api/news → labelled SIMULASI fallback),
-                useBinanceTicker (reconnecting WS with backoff+jitter)
-  components/   UI — dashboards, modals, onboarding wizard, settings, MarketNews
-  pages/        Route screens (Dashboard, MarketTerminal, Notifications, ...)
+  components/   ui.tsx (design system), Layout, Sidebar, BottomNav, GlobalFAB,
+                LoginScreen, OnboardingWizard, modals (transaksi/rekening/aset),
+                SettingsDashboard, MarketNews
+  pages/        Dashboard, FiatPage, InvestPage, MarketTerminal, InsightsPage,
+                NotificationsPage
+  hooks/        useMarketQuotes (polling + cache), useMoney (Rp/$), useNewsFeed
+  store/        Zustand: app, auth, fiat, market, networth, insight, notification
+  lib/          supabase (mode lokal/cloud), localAuth, validate, insightEngine,
+                uiActions, supabase client
+  services/     marketAggregator (EnrichedAsset, VWAP, fallback 3 tier)
+  utils/        format, id, cn
 ```
-
-**Data flow:**
-
-- Mode lokal: `browser ⇄ localStorage` (Zustand persist). Tidak ada request ke Supabase.
-- Mode cloud: `browser ⇄ Supabase PostgREST (parameterized, RLS per user)` + auto-refresh.
-- Pasar/berita/email: `same-origin /api/*` serverless proxies (kunci rahasia tetap di server).
-
-## Security model (defence in depth)
-
-1. **RLS** — per-action policies (`SELECT/INSERT/UPDATE/DELETE`), `auth.uid() = user_id`
-2. **CHECK constraints** — positive amounts, type enums, `YYYY-MM` budgets
-3. **Composite FKs** — transactions can only reference bank accounts owned by the same user
-4. **App validation** — `src/lib/validate.ts` rejects bad payloads before PostgREST
-5. **Secrets** — only `VITE_*` vars reach the browser; `FINNHUB_API_KEY`,
-   `RESEND_API_KEY`, `NOTIFY_FROM_EMAIL` stay server-side
-6. **Mode lokal bukan batas keamanan** — akun lokal hanya kenyamanan offline
-   (hash sederhana di localStorage). Gunakan Supabase untuk auth nyata.
-
-> `.env.local` is gitignored. Use `.env.example` as the template. If you ever
-> need to rotate keys: Supabase Dashboard → Settings → API.
 
 ## Environment variables
 
@@ -137,16 +161,22 @@ src/
 | --- | --- | --- |
 | `VITE_SUPABASE_URL` | client | Kosong = mode lokal. Isi untuk cloud sync. |
 | `VITE_SUPABASE_ANON_KEY` | client | Anon/publishable key Supabase (aman untuk browser karena RLS). |
-| `FINNHUB_API_KEY` | server | Opsional, fallback quote Finnhub. |
+| `FINNHUB_API_KEY` | server | Opsional untuk `/api/market?source=finnhub`. |
 | `RESEND_API_KEY` | server | Wajib untuk email notifikasi (`/api/notify`). |
-| `NOTIFY_FROM_EMAIL` | server | Pengirim terverifikasi Resend, mis. `OmniWealth <alerts@domainmu.com>`. |
+| `NOTIFY_FROM_EMAIL` | server | Pengirim terverifikasi Resend. |
 
----
+## Keamanan & batasan
+
+1. **RLS** per aksi + CHECK constraints + composite FK di `schema.sql`.
+2. Validasi input di `src/lib/validate.ts` sebelum menulis data.
+3. Hanya `VITE_*` yang sampai browser; `FINNHUB_API_KEY`, `RESEND_API_KEY`
+   tetap di server.
+4. Mode lokal bukan batas keamanan — hash password lokal sederhana dan data
+   perangkat dipakai bersama oleh akun lokal di browser yang sama.
+5. Harga pasar bisa tertunda/berbeda antar sumber; bukan nasihat keuangan.
 
 ## Quality gates
 
-Every push runs `.github/workflows/ci.yml`:
-`tsc --noEmit` → `eslint` → `vitest` → `vite build` → audit report.
-
-Project reports & audits: `SECURITY_AUDIT_SQL_DB.md`, `REPO_REVIEW.md`
-(sebagian temuan sudah diperbaiki; lihat riwayat commit).
+CI (`.github/workflows/ci.yml`): `tsc --noEmit` → `eslint` → `vitest` →
+`vite build` → audit report. Riwayat audit lama ada di `REPO_REVIEW.md` dan
+`SECURITY_AUDIT_SQL_DB.md` (sebagian besar temuan sudah diperbaiki).

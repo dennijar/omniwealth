@@ -1,13 +1,13 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { FiatDashboard } from './components/FiatDashboard';
-import { InsightsDashboard } from './components/InsightsDashboard';
 import { SettingsDashboard } from './components/SettingsDashboard';
 import { GlobalLoadingScreen } from './components/GlobalLoadingScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { Dashboard } from './pages/Dashboard';
-import { MarketDashboard as InvestDashboard } from './components/MarketDashboard';
+import { FiatPage } from './pages/FiatPage';
+import { InvestPage } from './pages/InvestPage';
+import { InsightsPage } from './pages/InsightsPage';
 import { MarketTerminal } from './pages/MarketTerminal';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { OnboardingWizard } from './components/OnboardingWizard';
@@ -167,10 +167,10 @@ function App() {
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<Dashboard />} />
-          <Route path="fiat" element={<FiatDashboard />} />
-          <Route path="invest" element={<InvestDashboard />} />
+          <Route path="fiat" element={<FiatPage />} />
+          <Route path="invest" element={<InvestPage />} />
           <Route path="markets" element={<MarketTerminal />} />
-          <Route path="insights" element={<InsightsDashboard />} />
+          <Route path="insights" element={<InsightsPage />} />
           <Route path="notifications" element={<NotificationsPage />} />
           <Route path="settings" element={<SettingsDashboard />} />
         </Route>

@@ -40,6 +40,8 @@ export interface NewsItemPayload {
   implication: string;    // Analyst paragraph
   source: string;
   watchSymbols: string[];
+  /** Original article link (present for real, live news items). */
+  url?: string;
 }
 
 export interface FlashAlert {

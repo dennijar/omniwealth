@@ -1,12 +1,96 @@
 import path from "path";
 import { fileURLToPath } from "url";
+import type { ServerResponse } from "node:http";
+import type { VercelRequest, VercelResponse } from "@vercel/node";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+type VercelHandler = (req: VercelRequest, res: VercelResponse) => Promise<unknown> | unknown;
+type DevApiResponse = ServerResponse & {
+  status?: (code: number) => DevApiResponse;
+  json?: (data: unknown) => DevApiResponse;
+  send?: (data: unknown) => DevApiResponse;
+};
+
+/**
+ * Runs the Vercel serverless handlers in api/*.ts inside `vite dev`, so
+ * /api/market, /api/news and /api/notify behave the same locally and on Vercel.
+ */
+function devApiPlugin(): Plugin {
+  return {
+    name: "omniwealth-dev-api",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = req.url ?? "";
+        if (!rawUrl.startsWith("/api/")) return next();
+        const url = new URL(rawUrl, "http://localhost");
+        const name = url.pathname.slice("/api/".length);
+        if (!/^[a-z0-9-]+$/i.test(name)) return next();
+
+        void (async () => {
+          try {
+            const mod = await server.ssrLoadModule(`/api/${name}.ts`) as { default?: VercelHandler };
+            if (typeof mod.default !== "function") return next();
+
+            const query: Record<string, string | string[]> = {};
+            for (const key of new Set(url.searchParams.keys())) {
+              const values = url.searchParams.getAll(key);
+              query[key] = values.length > 1 ? values : values[0];
+            }
+
+            let body: unknown;
+            if (["POST", "PUT", "PATCH"].includes(req.method ?? "GET")) {
+              const chunks: Buffer[] = [];
+              for await (const chunk of req) {
+                chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk as Buffer);
+              }
+              const raw = Buffer.concat(chunks).toString("utf8");
+              if (raw) {
+                try { body = JSON.parse(raw); } catch { body = raw; }
+              }
+            }
+
+            const vreq = Object.assign(req, { query, body }) as unknown as VercelRequest;
+            const out = res as DevApiResponse;
+            out.status = (code: number) => { out.statusCode = code; return out; };
+            out.json = (data: unknown) => {
+              out.setHeader("Content-Type", "application/json; charset=utf-8");
+              out.end(JSON.stringify(data));
+              return out;
+            };
+            out.send = (data: unknown) => {
+              if (typeof data === "string" || Buffer.isBuffer(data)) {
+                out.end(data);
+              } else {
+                out.setHeader("Content-Type", "application/json; charset=utf-8");
+                out.end(JSON.stringify(data));
+              }
+              return out;
+            };
+
+            await mod.default(vreq, out as unknown as VercelResponse);
+          } catch (error) {
+            if (!res.headersSent) {
+              res.statusCode = 500;
+              res.setHeader("Content-Type", "application/json; charset=utf-8");
+              res.end(JSON.stringify({
+                error: "DEV_API_ERROR",
+                message: error instanceof Error ? error.message : "Unknown dev API error",
+              }));
+            } else {
+              res.end();
+            }
+          }
+        })();
+      });
+    },
+  };
+}
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -19,6 +103,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    devApiPlugin(),
     VitePWA({
       /**
        * autoUpdate: the new SW activates in the background and takes over
@@ -31,9 +116,8 @@ export default defineConfig({
        * Required icon sizes are listed in the manifest.icons below.
        */
       includeAssets: [
-        "favicon.ico",
         "favicon.svg",
-        "apple-touch-icon.png",      // 180×180
+        "apple-touch-icon.png",
         "robots.txt",
       ],
 

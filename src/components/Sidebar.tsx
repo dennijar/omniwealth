@@ -1,7 +1,11 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Activity, Bell, Brain, LayoutGrid, Settings, Shield, TrendingUp, Wallet } from 'lucide-react';
+import {
+  Activity, Bell, Brain, House, Settings, Shield, TrendingUp, Wallet,
+} from 'lucide-react';
 import { useNotificationStore } from '../store/useNotificationStore';
+import { useAuthStore } from '../store/useAuthStore';
+import { isSupabaseConfigured } from '../lib/supabase';
 
 type NavItem = {
   label: string;
@@ -11,77 +15,72 @@ type NavItem = {
   badge?: React.ReactNode;
 };
 
-const baseItems: NavItem[] = [
-  { label: 'Home', to: '/', icon: <LayoutGrid size={18} />, end: true },
-  { label: 'Fiat', to: '/fiat', icon: <Wallet size={18} /> },
-  { label: 'Invest', to: '/invest', icon: <TrendingUp size={18} /> },
-  { label: 'Terminal', to: '/markets', icon: <Activity size={18} /> },
-  {
-    label: 'Insights',
-    to: '/insights',
-    icon: <Brain size={18} />,
-    badge: (
-      <span className="ml-auto inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#0B0E14] border border-white/10 text-[11px] font-black text-sky-400">
-        B
-      </span>
-    ),
-  },
-  { label: 'Settings', to: '/settings', icon: <Settings size={18} /> },
+const primary: NavItem[] = [
+  { label: 'Ringkasan', to: '/', icon: <House size={19} />, end: true },
+  { label: 'Kas & Bank', to: '/fiat', icon: <Wallet size={19} /> },
+  { label: 'Investasi', to: '/invest', icon: <TrendingUp size={19} /> },
+  { label: 'Pasar', to: '/markets', icon: <Activity size={19} /> },
+  { label: 'Wawasan', to: '/insights', icon: <Brain size={19} /> },
 ];
 
 const linkBase =
-  'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors';
+  'flex items-center gap-3 rounded-[12px] px-3 py-2.5 text-[15px] font-medium transition-colors';
 
 export function Sidebar() {
   const unread = useNotificationStore((s) => s.items.filter((item) => !item.read).length);
+  const email = useAuthStore((s) => s.user?.email ?? '');
 
-  const notifItem: NavItem = {
-    label: 'Notifikasi',
-    to: '/notifications',
-    icon: <Bell size={18} />,
-    badge: unread > 0 ? (
-      <span className="ml-auto inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-rose-500 text-[10px] font-black text-white">
-        {unread > 9 ? '9+' : unread}
-      </span>
-    ) : undefined,
-  };
+  const account: NavItem[] = [
+    {
+      label: 'Notifikasi',
+      to: '/notifications',
+      icon: <Bell size={19} />,
+      badge: unread > 0 ? (
+        <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-negative px-1.5 text-[11px] font-bold text-white tabular">
+          {unread > 9 ? '9+' : unread}
+        </span>
+      ) : undefined,
+    },
+    { label: 'Pengaturan', to: '/settings', icon: <Settings size={19} /> },
+  ];
 
-  const navItems = [...baseItems.slice(0, 5), notifItem, ...baseItems.slice(5)];
+  const renderItem = (item: NavItem) => (
+    <NavLink
+      key={item.to}
+      to={item.to}
+      end={item.end}
+      className={({ isActive }) =>
+        `${linkBase} ${isActive ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-white/[0.05] hover:text-ink'}`
+      }
+    >
+      <span className="flex-shrink-0">{item.icon}</span>
+      <span className="flex-1">{item.label}</span>
+      {item.badge}
+    </NavLink>
+  );
 
   return (
-    <aside className="hidden md:flex w-64 min-h-screen bg-[#0B0E14] border-r border-white/5 flex-col">
-      <div className="px-5 pt-6 pb-5 border-b border-white/5">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500 to-fuchsia-600 flex items-center justify-center shadow-[0_0_15px_rgba(168,85,247,0.5)]">
-            <Shield size={20} className="text-white" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-white font-extrabold tracking-tight">OmniWealth</div>
-          </div>
+    <aside className="sticky top-0 hidden h-screen w-[248px] flex-shrink-0 flex-col border-r border-hairline bg-[#0c0c0e] md:flex">
+      <div className="flex items-center gap-3 px-5 pb-5 pt-7">
+        <div className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-accent text-white">
+          <Shield size={18} strokeWidth={2.4} />
         </div>
+        <span className="text-[19px] font-bold tracking-[-0.02em] text-ink">OmniWealth</span>
       </div>
 
-      <nav className="px-3 py-4 space-y-1">
-        {navItems.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
-            className={({ isActive }) =>
-              [
-                linkBase,
-                isActive
-                  ? 'bg-indigo-950/50 text-indigo-400'
-                  : 'text-gray-400 hover:text-gray-200 hover:bg-white/5',
-              ].join(' ')
-            }
-          >
-            <span className="text-current">{item.icon}</span>
-            <span className="flex-1">{item.label}</span>
-            {item.badge}
-          </NavLink>
-        ))}
+      <nav className="flex-1 space-y-1 px-3 py-2" aria-label="Navigasi utama">
+        {primary.map(renderItem)}
+        <div className="px-3 pb-1 pt-5 text-[11px] font-semibold uppercase tracking-[0.08em] text-faint">Akun</div>
+        {account.map(renderItem)}
       </nav>
+
+      <div className="border-t border-hairline px-5 py-4">
+        <div className="flex items-center gap-2 text-[12px] text-muted">
+          <span className={`h-2 w-2 rounded-full ${isSupabaseConfigured ? 'bg-positive' : 'bg-warning'}`} />
+          {isSupabaseConfigured ? 'Tersinkron ke cloud' : 'Mode lokal'}
+        </div>
+        {email && <p className="mt-1.5 truncate text-[13px] text-faint">{email}</p>}
+      </div>
     </aside>
   );
 }

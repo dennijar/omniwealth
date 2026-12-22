@@ -1,13 +1,14 @@
 // ============================================================
 // OmniWealth – AddBankModal
-// Form to create a new Bank Account
+// Form tambah rekening bank / e-wallet / kas.
 // ============================================================
 
 import React, { useState } from 'react';
-import { X, CheckCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useFiatStore, BANK_OPTIONS } from '../store/useFiatStore';
 import { useAppStore } from '../store/useAppStore';
-import { Currency } from '../types/fiat';
+import type { Currency } from '../types/fiat';
+import { Button, Field, Sheet, inputClass } from './ui';
 
 interface AddBankModalProps {
   onClose: () => void;
@@ -25,141 +26,152 @@ export const AddBankModal: React.FC<AddBankModalProps> = ({ onClose }) => {
   }, [setModalOpen]);
 
   const [selectedBank, setSelectedBank] = useState(BANK_OPTIONS[0]);
+  const [customName, setCustomName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [initialBalance, setInitialBalance] = useState('');
   const [currency, setCurrency] = useState<Currency>('IDR');
+  const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const isOther = selectedBank.name === 'Other';
+  const bankName = isOther ? customName.trim() : selectedBank.name;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await addBankAccount({
-      bank_name: selectedBank.name,
-      account_number: accountNumber || undefined,
-      initial_balance: parseFloat(initialBalance) || 0,
+    setError('');
+    if (!bankName) {
+      setError('Tulis nama bank atau e-wallet.');
+      return;
+    }
+    const balance = parseFloat(initialBalance.replace(/[^0-9.]/g, ''));
+    if (!Number.isFinite(balance) || balance < 0) {
+      setError('Saldo awal harus berupa angka 0 atau lebih.');
+      return;
+    }
+
+    setLoading(true);
+    const account = await addBankAccount({
+      bank_name: bankName,
+      account_number: accountNumber.trim() || undefined,
+      initial_balance: balance,
       currency,
       color: selectedBank.color,
-      icon: selectedBank.icon,
+      icon: isOther ? bankName.charAt(0).toUpperCase() : selectedBank.icon,
     });
+    setLoading(false);
+
+    if (!account) {
+      setError('Gagal menyimpan rekening. Periksa kembali data kamu.');
+      return;
+    }
     setSuccess(true);
-    setTimeout(() => onClose(), 1000);
+    setTimeout(() => onClose(), 800);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
-
-      <div className="relative w-full max-w-md bg-[#0F1729] border border-white/10 rounded-2xl shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
-          <h2 className="text-white font-bold text-lg">Add Bank Account</h2>
-          <button onClick={onClose} className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 flex items-center justify-center transition-colors">
-            <X size={16} className="text-white/60" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
-          {/* Bank Selection Grid */}
-          <div>
-            <label className="block text-white/50 text-xs font-medium mb-2 uppercase tracking-wider">Select Bank</label>
-            <div className="grid grid-cols-5 gap-2">
-              {BANK_OPTIONS.map((bank) => (
+    <Sheet
+      title="Tambah rekening"
+      subtitle="Bank, e-wallet, atau kas tunai"
+      onClose={onClose}
+      footer={
+        <Button type="submit" form="bank-form" variant="primary" size="lg" className="w-full" disabled={loading || success}>
+          {success ? 'Rekening ditambahkan' : loading ? 'Menyimpan…' : 'Simpan rekening'}
+        </Button>
+      }
+    >
+      <form id="bank-form" onSubmit={handleSubmit} className="space-y-5 pb-2">
+        <div>
+          <p className="mb-2 text-[13px] font-medium text-muted">Pilih bank</p>
+          <div className="grid grid-cols-5 gap-2">
+            {BANK_OPTIONS.map((bank) => {
+              const active = selectedBank.name === bank.name;
+              return (
                 <button
                   key={bank.name}
                   type="button"
                   onClick={() => setSelectedBank(bank)}
-                  className={`flex flex-col items-center gap-1 p-2 rounded-xl border transition-all ${
-                    selectedBank.name === bank.name
-                      ? 'border-white/40 bg-white/10'
-                      : 'border-white/10 bg-white/5 hover:bg-white/8'
+                  className={`flex flex-col items-center gap-1.5 rounded-[14px] border px-1 py-2.5 transition-colors ${
+                    active ? 'border-accent bg-accent-soft' : 'border-hairline bg-surface-2 hover:bg-surface-3'
                   }`}
                 >
-                  <div
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold"
-                    style={{ backgroundColor: bank.color + '99' }}
+                  <span
+                    className="flex h-8 w-8 items-center justify-center rounded-[9px] text-[13px] font-bold text-white"
+                    style={{ backgroundColor: bank.color }}
                   >
-                    {bank.icon.length === 1 ? bank.icon : bank.icon}
-                  </div>
-                  <span className="text-white/60 text-xs truncate w-full text-center">{bank.name}</span>
+                    {bank.icon}
+                  </span>
+                  <span className="w-full truncate text-center text-[11px] font-medium text-muted">{bank.name}</span>
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
+        </div>
 
-          {/* Account Number */}
-          <div>
-            <label className="block text-white/50 text-xs font-medium mb-1.5 uppercase tracking-wider">Account Number (Optional)</label>
+        {isOther && (
+          <Field label="Nama bank / e-wallet">
             <input
               type="text"
-              value={accountNumber}
-              onChange={(e) => setAccountNumber(e.target.value)}
-              placeholder="xxxx-xxxx-xxxx"
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm placeholder-white/20 focus:outline-none focus:border-white/30 transition-all font-mono"
+              value={customName}
+              onChange={(e) => setCustomName(e.target.value)}
+              placeholder="Contoh: Bank Jago"
+              className={inputClass}
             />
-          </div>
+          </Field>
+        )}
 
-          {/* Initial Balance + Currency */}
-          <div className="grid grid-cols-3 gap-3">
-            <div className="col-span-2">
-              <label className="block text-white/50 text-xs font-medium mb-1.5 uppercase tracking-wider">Initial Balance</label>
+        <Field label="Nomor rekening" hint="opsional">
+          <input
+            type="text"
+            value={accountNumber}
+            onChange={(e) => setAccountNumber(e.target.value)}
+            placeholder="•••• •••• ••••"
+            className={inputClass + ' font-mono'}
+          />
+        </Field>
+
+        <div className="grid grid-cols-3 gap-3">
+          <div className="col-span-2">
+            <Field label="Saldo saat ini">
               <input
                 type="number"
+                inputMode="decimal"
                 value={initialBalance}
                 onChange={(e) => setInitialBalance(e.target.value)}
                 required
                 min="0"
+                step="any"
                 placeholder="0"
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm placeholder-white/20 focus:outline-none focus:border-white/30 transition-all"
+                className={inputClass + ' tabular'}
               />
-            </div>
-            <div>
-              <label className="block text-white/50 text-xs font-medium mb-1.5 uppercase tracking-wider">Currency</label>
-              <select
-                value={currency}
-                onChange={(e) => setCurrency(e.target.value as Currency)}
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white/30 transition-all appearance-none cursor-pointer"
-              >
-                {CURRENCIES.map((c) => (
-                  <option key={c} value={c} className="bg-[#0F1729]">{c}</option>
-                ))}
-              </select>
-            </div>
+            </Field>
           </div>
+          <Field label="Mata uang">
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value as Currency)}
+              className={inputClass + ' appearance-none'}
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
 
-          {/* Preview Card */}
-          <div
-            className="rounded-xl p-4 flex items-center justify-between"
-            style={{ background: `linear-gradient(135deg, ${selectedBank.color}AA 0%, ${selectedBank.color}66 100%)` }}
-          >
-            <div>
-              <p className="text-white font-bold">{selectedBank.name}</p>
-              <p className="text-white/60 text-sm">
-                {parseFloat(initialBalance) > 0
-                  ? new Intl.NumberFormat('id-ID', { style: 'currency', currency, minimumFractionDigits: 0 }).format(parseFloat(initialBalance))
-                  : `${currency} 0`}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-white font-bold">
-              {selectedBank.icon}
-            </div>
+        {error && (
+          <div role="alert" className="flex items-start gap-2.5 rounded-[14px] bg-negative/12 px-3.5 py-3 text-[13px] font-medium text-negative">
+            <AlertCircle size={16} className="mt-0.5 flex-shrink-0" />
+            <span>{error}</span>
           </div>
-
-          {/* Success State */}
-          {success && (
-            <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 text-sm font-medium">
-              <CheckCircle size={16} />
-              Bank account added successfully!
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={success}
-            className="w-full py-3 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-sm transition-all disabled:opacity-40"
-          >
-            Add Bank Account
-          </button>
-        </form>
-      </div>
-    </div>
+        )}
+        {success && (
+          <div role="status" className="flex items-start gap-2.5 rounded-[14px] bg-positive/12 px-3.5 py-3 text-[13px] font-medium text-positive">
+            <CheckCircle2 size={16} className="mt-0.5 flex-shrink-0" />
+            <span>Rekening berhasil ditambahkan.</span>
+          </div>
+        )}
+      </form>
+    </Sheet>
   );
 };
