@@ -4,16 +4,20 @@ const rawUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const rawKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 
 // Strict URL validation to prevent throw 'Invalid URL' from createClient
-export const isSupabaseConfigured = 
+export const isSupabaseConfigured =
   Boolean(rawUrl && rawKey && (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')));
+
+/** 'local' = offline localStorage mode, 'cloud' = Supabase auth + database (cross-device sync). */
+export const dataMode: 'local' | 'cloud' = isSupabaseConfigured ? 'cloud' : 'local';
+export const isLocalMode = !isSupabaseConfigured;
 
 const supabaseUrl = isSupabaseConfigured ? rawUrl : 'https://placeholder.supabase.co';
 const supabaseAnonKey = isSupabaseConfigured ? rawKey : 'placeholder_key';
 
 if (!isSupabaseConfigured) {
   console.warn(
-    'Supabase URL or Anon Key is missing or invalid in your environment variables.',
-    'Please check your .env.local file at the root of the project.'
+    '[OmniWealth] Mode lokal aktif: data tersimpan di perangkat ini. ' +
+    'Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY di .env.local untuk login cloud & sinkron HP ↔ laptop.',
   );
 }
 

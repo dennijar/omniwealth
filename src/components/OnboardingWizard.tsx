@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAppStore, type OnboardingData } from '../store/useAppStore';
 import { BANK_OPTIONS } from '../store/useFiatStore';
+import { isSupabaseConfigured } from '../lib/supabase';
 
 // ── Helpers ───────────────────────────────────────────────────
 function formatIDR(raw: string): string {
@@ -172,7 +173,9 @@ function StepIncome({
         </div>
 
         <p className="text-white/20 text-xs text-center">
-          Data disimpan hanya di perangkatmu. Tidak dikirim ke server.
+          {isSupabaseConfigured
+            ? 'Data disimpan ke database Supabase akunmu agar tersinkron antar perangkat.'
+            : 'Mode lokal: data disimpan hanya di perangkat ini, tidak dikirim ke server.'}
         </p>
       </div>
 

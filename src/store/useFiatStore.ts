@@ -18,8 +18,10 @@ import {
   MonthSummary,
   TransactionType,
 } from '../types/fiat';
-import { supabase } from '../lib/supabase';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { useAuthStore } from './useAuthStore';
+import { useNotificationStore } from './useNotificationStore';
+import { createId } from '../utils/id';
 import {
   validateBankAccountInput,
   validateBudgetInput,
@@ -30,9 +32,7 @@ import {
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
 // ── Helpers ──────────────────────────────────────────────────
-function uuid(): string {
-  return crypto.randomUUID();
-}
+const uuid = createId;
 
 const BANK_COLORS: string[] = [
   '#3B82F6', '#8B5CF6', '#10B981', '#F59E0B',
@@ -82,9 +82,11 @@ export const useFiatStore = create<FiatState>()(
 
       // ── fetchUserData (Cloud-First Sync) ────────────────────
       fetchUserData: async () => {
+        // Local mode: data lives in persisted localStorage — nothing to fetch.
+        if (!isSupabaseConfigured) return;
         const user = useAuthStore.getState().user;
         if (!user) return;
-        
+
         try {
           const [banksRes, txsRes, budgetsRes] = await Promise.all([
             supabase.from('bank_accounts').select('*').eq('user_id', user.id),
@@ -123,14 +125,16 @@ export const useFiatStore = create<FiatState>()(
           created_at: new Date().toISOString(),
         };
 
-        const { error } = await supabase.from('bank_accounts').insert({
-          ...newAccount,
-          user_id: user.id
-        });
+        if (isSupabaseConfigured) {
+          const { error } = await supabase.from('bank_accounts').insert({
+            ...newAccount,
+            user_id: user.id
+          });
 
-        if (error) {
-          console.error('Supabase insert error (bank_accounts):', error);
-          return null;
+          if (error) {
+            console.error('Supabase insert error (bank_accounts):', error);
+            return null;
+          }
         }
 
         set((state) => ({ bankAccounts: [...state.bankAccounts, newAccount] }));
@@ -141,18 +145,19 @@ export const useFiatStore = create<FiatState>()(
       removeBankAccount: async (id) => {
         const user = useAuthStore.getState().user;
         if (!user) return;
-        // user_id predicate = defence-in-depth on top of RLS
-        const { error } = await supabase
-          .from('bank_accounts')
-          .delete()
-          .eq('id', id)
-          .eq('user_id', user.id);
-        if (!error) {
-          set((state) => ({
-            bankAccounts: state.bankAccounts.filter((a) => a.id !== id),
-            transactions: state.transactions.filter((t) => t.bank_account_id !== id),
-          }));
+        if (isSupabaseConfigured) {
+          // user_id predicate = defence-in-depth on top of RLS
+          const { error } = await supabase
+            .from('bank_accounts')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', user.id);
+          if (error) return;
         }
+        set((state) => ({
+          bankAccounts: state.bankAccounts.filter((a) => a.id !== id),
+          transactions: state.transactions.filter((t) => t.bank_account_id !== id),
+        }));
       },
 
       // ── addTransaction (ACID-like client ledger) ────────────
@@ -206,20 +211,45 @@ export const useFiatStore = create<FiatState>()(
           updates.push(creditTx);
         }
 
-        // Cloud Insert
-        const insertPayloads = updates.map(tx => ({
-          ...tx,
-          user_id: user.id
-        }));
-        
-        const { error } = await supabase.from('transactions').insert(insertPayloads);
-        
-        if (error) {
-          console.error('Supabase insert error (transactions):', error);
-          return { success: false, warning: 'Database synchronization failed.' };
+        // Cloud Insert (skipped in local mode — localStorage persist handles it)
+        if (isSupabaseConfigured) {
+          const insertPayloads = updates.map(tx => ({
+            ...tx,
+            user_id: user.id
+          }));
+
+          const { error } = await supabase.from('transactions').insert(insertPayloads);
+
+          if (error) {
+            console.error('Supabase insert error (transactions):', error);
+            return { success: false, warning: 'Database synchronization failed.' };
+          }
         }
 
         set((state) => ({ transactions: [...state.transactions, ...updates] }));
+
+        // Budget alerts -> notification center (+ push/email if enabled).
+        if (payload.type === 'EXPENSE') {
+          const monthYear = format(new Date(newTx.date), 'yyyy-MM');
+          const progress = get().getBudgetProgress(monthYear, payload.category)[0];
+          if (progress) {
+            const rupiah = (value: number) => `Rp ${value.toLocaleString('id-ID')}`;
+            if (progress.isOverBudget) {
+              useNotificationStore.getState().notify({
+                kind: 'budget',
+                title: `Anggaran ${payload.category} terlampaui`,
+                body: `Pengeluaran ${rupiah(progress.spent)} melebihi batas ${rupiah(progress.limit)} bulan ini.`,
+              });
+            } else if (progress.percentage >= 80) {
+              useNotificationStore.getState().notify({
+                kind: 'budget',
+                title: `Anggaran ${payload.category} hampir habis`,
+                body: `Sudah terpakai ${progress.percentage}% (${rupiah(progress.spent)} dari ${rupiah(progress.limit)}). Sisa ${rupiah(progress.remaining)}.`,
+              });
+            }
+          }
+        }
+
         return { success: true, transaction: newTx };
       },
 
@@ -227,14 +257,15 @@ export const useFiatStore = create<FiatState>()(
       removeTransaction: async (id) => {
         const user = useAuthStore.getState().user;
         if (!user) return;
-        const { error } = await supabase
-          .from('transactions')
-          .delete()
-          .eq('id', id)
-          .eq('user_id', user.id);
-        if (!error) {
-          set((state) => ({ transactions: state.transactions.filter((t) => t.id !== id) }));
+        if (isSupabaseConfigured) {
+          const { error } = await supabase
+            .from('transactions')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', user.id);
+          if (error) return;
         }
+        set((state) => ({ transactions: state.transactions.filter((t) => t.id !== id) }));
       },
 
       // ── upsertBudget ────────────────────────────────────────
@@ -270,14 +301,16 @@ export const useFiatStore = create<FiatState>()(
           };
         }
 
-        const { error } = await supabase.from('budgets').upsert({
-          ...targetBudget,
-          user_id: user.id
-        });
+        if (isSupabaseConfigured) {
+          const { error } = await supabase.from('budgets').upsert({
+            ...targetBudget,
+            user_id: user.id
+          });
 
-        if (error) {
-          console.error('Supabase upsert error (budgets):', error);
-          return null;
+          if (error) {
+            console.error('Supabase upsert error (budgets):', error);
+            return null;
+          }
         }
 
         if (isUpdate) {
@@ -294,14 +327,15 @@ export const useFiatStore = create<FiatState>()(
       removeBudget: async (id) => {
         const user = useAuthStore.getState().user;
         if (!user) return;
-        const { error } = await supabase
-          .from('budgets')
-          .delete()
-          .eq('id', id)
-          .eq('user_id', user.id);
-        if (!error) {
-          set((state) => ({ budgets: state.budgets.filter((b) => b.id !== id) }));
+        if (isSupabaseConfigured) {
+          const { error } = await supabase
+            .from('budgets')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', user.id);
+          if (error) return;
         }
+        set((state) => ({ budgets: state.budgets.filter((b) => b.id !== id) }));
       },
 
       // ══ SELECTORS ══════════════════════════════════════════

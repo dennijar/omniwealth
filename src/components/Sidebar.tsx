@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Activity, Brain, LayoutGrid, Settings, Shield, TrendingUp, Wallet } from 'lucide-react';
+import { Activity, Bell, Brain, LayoutGrid, Settings, Shield, TrendingUp, Wallet } from 'lucide-react';
+import { useNotificationStore } from '../store/useNotificationStore';
 
 type NavItem = {
   label: string;
@@ -10,7 +11,7 @@ type NavItem = {
   badge?: React.ReactNode;
 };
 
-const navItems: NavItem[] = [
+const baseItems: NavItem[] = [
   { label: 'Home', to: '/', icon: <LayoutGrid size={18} />, end: true },
   { label: 'Fiat', to: '/fiat', icon: <Wallet size={18} /> },
   { label: 'Invest', to: '/invest', icon: <TrendingUp size={18} /> },
@@ -32,6 +33,21 @@ const linkBase =
   'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors';
 
 export function Sidebar() {
+  const unread = useNotificationStore((s) => s.items.filter((item) => !item.read).length);
+
+  const notifItem: NavItem = {
+    label: 'Notifikasi',
+    to: '/notifications',
+    icon: <Bell size={18} />,
+    badge: unread > 0 ? (
+      <span className="ml-auto inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-rose-500 text-[10px] font-black text-white">
+        {unread > 9 ? '9+' : unread}
+      </span>
+    ) : undefined,
+  };
+
+  const navItems = [...baseItems.slice(0, 5), notifItem, ...baseItems.slice(5)];
+
   return (
     <aside className="hidden md:flex w-64 min-h-screen bg-[#0B0E14] border-r border-white/5 flex-col">
       <div className="px-5 pt-6 pb-5 border-b border-white/5">

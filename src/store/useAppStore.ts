@@ -8,7 +8,9 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { useFiatStore }   from './useFiatStore';
 import { useMarketStore } from './useMarketStore';
 import { useAuthStore }   from './useAuthStore';
-import { supabase }       from '../lib/supabase';
+import { useNotificationStore } from './useNotificationStore';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { signOutLocal } from '../lib/localAuth';
 
 /** All localStorage keys owned by OmniWealth (never touch other origin keys). */
 const APP_STORAGE_KEYS = [
@@ -16,6 +18,7 @@ const APP_STORAGE_KEYS = [
   'omniwealth-fiat-store',
   'omniwealth-market-store',
   'omniwealth-networth-store',
+  'omniwealth-notification-store',
   'ow-theme',
 ] as const;
 
@@ -93,6 +96,12 @@ export const useAppStore = create<AppState>()(
         }
 
         set({ isFirstTimeSetup: false, activeTab: 'overview' });
+
+        useNotificationStore.getState().notify({
+          kind: 'system',
+          title: 'Onboarding selesai',
+          body: `Rekening ${data.bankName} dan pemasukan bulanan sudah tercatat. Mulai kelola anggaran & investasi dari dashboard.`,
+        });
       },
 
       // ── setActiveTab ────────────────────────────────────────
@@ -142,6 +151,13 @@ export const useAppStore = create<AppState>()(
 
       // ── logout ──────────────────────────────────────────────
       logout: async () => {
+        if (!isSupabaseConfigured) {
+          signOutLocal();
+          const auth = useAuthStore.getState();
+          auth.setSession(null);
+          auth.setUser(null);
+          return;
+        }
         const { error } = await supabase.auth.signOut();
         if (error) throw new Error(error.message);
       },
@@ -149,6 +165,14 @@ export const useAppStore = create<AppState>()(
       // ── resetAllData (server-side delete + honest sign-out) ─
       resetAllData: async () => {
         const user = useAuthStore.getState().user;
+        if (!isSupabaseConfigured) {
+          signOutLocal();
+          for (const key of APP_STORAGE_KEYS) {
+            try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+          }
+          window.location.reload();
+          return null;
+        }
         try {
           if (user) {
             // Delete the user's rows server-side; RLS scopes every

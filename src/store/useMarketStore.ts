@@ -23,16 +23,16 @@ import type {
   PortfolioSummary,
   CreateAssetPayload,
 } from '../types/market';
-import { supabase } from '../lib/supabase';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { useAuthStore } from './useAuthStore';
+import { useNotificationStore } from './useNotificationStore';
 import { validateAssetInput, isValidBalance } from '../lib/validate';
 import { aggregateMarketData } from '../services/marketAggregator';
+import { createId } from '../utils/id';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
-function uuid(): string {
-  return crypto.randomUUID();
-}
+const uuid = createId;
 
 export const ASSET_CLASS_CONFIG: Record<AssetClass, { label: string; color: string; bg: string; border: string }> = {
   STOCK:       { label: 'Stocks',      color: '#3B82F6', bg: 'bg-blue-500/10',   border: 'border-blue-500/20'   },
@@ -81,7 +81,7 @@ export const useMarketStore = create<MarketState>()(
             isSyncing: false,
           });
 
-          if (user) {
+          if (user && isSupabaseConfigured) {
             await Promise.allSettled(
               result.assets.map((asset) =>
                 supabase
@@ -108,9 +108,14 @@ export const useMarketStore = create<MarketState>()(
 
       // ── fetchUserData (Cloud-First Sync) ────────────────────
       fetchUserData: async () => {
+        // Local mode: assets live in persisted localStorage, just re-enrich.
+        if (!isSupabaseConfigured) {
+          if (get().assets.length > 0) void get().syncMarketData();
+          return;
+        }
         const user = useAuthStore.getState().user;
         if (!user) return;
-        
+
         try {
           const { data } = await supabase.from('assets').select('*').eq('user_id', user.id);
           if (data) {
@@ -173,23 +178,31 @@ export const useMarketStore = create<MarketState>()(
             average_buy_price: newAvgPrice.toFixed(2),
           };
 
-            // Update in Supabase
-            const { error: patchErr } = await supabase.from('assets').update({
-              quantity: newQty.toFixed(8),
-              average_buy_price: newAvgPrice.toFixed(2),
-            }).eq('id', existing.id).eq('user_id', user.id);
+            // Update in Supabase (cloud mode only)
+            if (isSupabaseConfigured) {
+              const { error: patchErr } = await supabase.from('assets').update({
+                quantity: newQty.toFixed(8),
+                average_buy_price: newAvgPrice.toFixed(2),
+              }).eq('id', existing.id).eq('user_id', user.id);
 
-            if (patchErr) {
-              console.error('Supabase patch error (VWAP Accumulation):', patchErr);
-              return null;
+              if (patchErr) {
+                console.error('Supabase patch error (VWAP Accumulation):', patchErr);
+                return null;
+              }
             }
 
             set((state) => ({
               assets: state.assets.map(a => a.id === existing.id ? updatedAsset : a)
             }));
-            
+
+            useNotificationStore.getState().notify({
+              kind: 'asset',
+              title: `Posisi ${updatedAsset.symbol ?? updatedAsset.name} ditambah`,
+              body: `Total ${Number(updatedAsset.quantity).toLocaleString('id-ID')} unit · harga rata-rata Rp ${Number(updatedAsset.average_buy_price).toLocaleString('id-ID')}.`,
+            });
+
             // Re-enrich immediately to reflect VWAP locally
-            get().syncMarketData();
+            void get().syncMarketData();
             return updatedAsset;
           }
 
@@ -213,32 +226,40 @@ export const useMarketStore = create<MarketState>()(
           lastSyncedAt:      null,
         };
 
-        const { error } = await supabase.from('assets').insert({
-          id: newAsset.id,
-          user_id: user.id,
-          name: newAsset.name,
-          symbol: newAsset.symbol,
-          asset_class: newAsset.asset_class,
-          quantity: newAsset.quantity,
-          average_buy_price: newAsset.average_buy_price,
-          manual_valuation: newAsset.manual_valuation,
-          currency: newAsset.currency,
-          sector: newAsset.sector,
-          logo_url: newAsset.logo_url,
-          live_price: newAsset.livePrice,
-          price_source: newAsset.priceSource,
-          last_synced_at: newAsset.lastSyncedAt,
-        });
+        if (isSupabaseConfigured) {
+          const { error } = await supabase.from('assets').insert({
+            id: newAsset.id,
+            user_id: user.id,
+            name: newAsset.name,
+            symbol: newAsset.symbol,
+            asset_class: newAsset.asset_class,
+            quantity: newAsset.quantity,
+            average_buy_price: newAsset.average_buy_price,
+            manual_valuation: newAsset.manual_valuation,
+            currency: newAsset.currency,
+            sector: newAsset.sector,
+            logo_url: newAsset.logo_url,
+            live_price: newAsset.livePrice,
+            price_source: newAsset.priceSource,
+            last_synced_at: newAsset.lastSyncedAt,
+          });
 
-        if (error) {
-          console.error('Supabase insert error (assets):', error);
-          return null;
+          if (error) {
+            console.error('Supabase insert error (assets):', error);
+            return null;
+          }
         }
 
         set((state) => ({ assets: [...state.assets, newAsset] }));
-        
+
+        useNotificationStore.getState().notify({
+          kind: 'asset',
+          title: `Aset ${newAsset.symbol ?? newAsset.name} ditambahkan`,
+          body: `${Number(newAsset.quantity).toLocaleString('id-ID')} unit · modal Rp ${Number(newAsset.average_buy_price).toLocaleString('id-ID')}.`,
+        });
+
         // Re-enrich immediately
-        get().syncMarketData();
+        void get().syncMarketData();
         return newAsset;
       },
 
@@ -246,17 +267,18 @@ export const useMarketStore = create<MarketState>()(
       removeAsset: async (id: string) => {
         const user = useAuthStore.getState().user;
         if (!user) return;
-        const { error } = await supabase
-          .from('assets')
-          .delete()
-          .eq('id', id)
-          .eq('user_id', user.id);
-        if (!error) {
-          set((state) => ({
-            assets:         state.assets.filter((a) => a.id !== id),
-            enrichedAssets: state.enrichedAssets.filter((a) => a.id !== id),
-          }));
+        if (isSupabaseConfigured) {
+          const { error } = await supabase
+            .from('assets')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', user.id);
+          if (error) return;
         }
+        set((state) => ({
+          assets:         state.assets.filter((a) => a.id !== id),
+          enrichedAssets: state.enrichedAssets.filter((a) => a.id !== id),
+        }));
       },
 
       // ── updateManualValuation ─────────────────────────────
@@ -267,27 +289,28 @@ export const useMarketStore = create<MarketState>()(
         }
         const user = useAuthStore.getState().user;
         if (!user) return;
-        const { error } = await supabase.from('assets').update({
-          manual_valuation: new Decimal(value).toFixed(2),
-          live_price: value,
-          price_source: 'manual'
-        }).eq('id', id).eq('user_id', user.id);
-
-        if (!error) {
-          set((state) => ({
-            assets: state.assets.map((a) =>
-              a.id === id
-                ? { 
-                    ...a, 
-                    manual_valuation: new Decimal(value).toFixed(2),
-                    livePrice: value,
-                    priceSource: 'manual'
-                  }
-                : a,
-            ),
-          }));
-          get().syncMarketData();
+        if (isSupabaseConfigured) {
+          const { error } = await supabase.from('assets').update({
+            manual_valuation: new Decimal(value).toFixed(2),
+            live_price: value,
+            price_source: 'manual'
+          }).eq('id', id).eq('user_id', user.id);
+          if (error) return;
         }
+
+        set((state) => ({
+          assets: state.assets.map((a) =>
+            a.id === id
+              ? {
+                  ...a,
+                  manual_valuation: new Decimal(value).toFixed(2),
+                  livePrice: value,
+                  priceSource: 'manual'
+                }
+              : a,
+          ),
+        }));
+        void get().syncMarketData();
       },
 
       // ══ SELECTORS ══════════════════════════════════════════
