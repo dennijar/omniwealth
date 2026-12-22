@@ -1,22 +1,24 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { SettingsDashboard } from './components/SettingsDashboard';
 import { GlobalLoadingScreen } from './components/GlobalLoadingScreen';
-import { LoginScreen } from './components/LoginScreen';
-import { Dashboard } from './pages/Dashboard';
-import { FiatPage } from './pages/FiatPage';
-import { InvestPage } from './pages/InvestPage';
-import { InsightsPage } from './pages/InsightsPage';
-import { MarketTerminal } from './pages/MarketTerminal';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { OnboardingWizard } from './components/OnboardingWizard';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { getLocalSession } from './lib/localAuth';
 import { useAuthStore } from './store/useAuthStore';
 import { useFiatStore } from './store/useFiatStore';
 import { useMarketStore } from './store/useMarketStore';
 import { useAppStore } from './store/useAppStore';
+
+// Route-level code splitting keeps the first load light on mobile networks.
+const LoginScreen = lazy(() => import('./components/LoginScreen').then((m) => ({ default: m.LoginScreen })));
+const OnboardingWizard = lazy(() => import('./components/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard })));
+const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
+const FiatPage = lazy(() => import('./pages/FiatPage').then((m) => ({ default: m.FiatPage })));
+const InvestPage = lazy(() => import('./pages/InvestPage').then((m) => ({ default: m.InvestPage })));
+const MarketTerminal = lazy(() => import('./pages/MarketTerminal').then((m) => ({ default: m.MarketTerminal })));
+const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const SettingsDashboard = lazy(() => import('./components/SettingsDashboard').then((m) => ({ default: m.SettingsDashboard })));
 
 function useAuthBootstrap() {
   const setUser = useAuthStore((s) => s.setUser);
@@ -154,28 +156,28 @@ function App() {
     return <GlobalLoadingScreen />;
   }
 
-  if (!session) {
-    return <LoginScreen />;
-  }
-
-  if (isFirstTimeSetup) {
-    return <OnboardingWizard />;
-  }
-
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<Layout />}>
-          <Route index element={<Dashboard />} />
-          <Route path="fiat" element={<FiatPage />} />
-          <Route path="invest" element={<InvestPage />} />
-          <Route path="markets" element={<MarketTerminal />} />
-          <Route path="insights" element={<InsightsPage />} />
-          <Route path="notifications" element={<NotificationsPage />} />
-          <Route path="settings" element={<SettingsDashboard />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <Suspense fallback={<GlobalLoadingScreen />}>
+      {!session ? (
+        <LoginScreen />
+      ) : isFirstTimeSetup ? (
+        <OnboardingWizard />
+      ) : (
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<Layout />}>
+              <Route index element={<Dashboard />} />
+              <Route path="fiat" element={<FiatPage />} />
+              <Route path="invest" element={<InvestPage />} />
+              <Route path="markets" element={<MarketTerminal />} />
+              <Route path="insights" element={<InsightsPage />} />
+              <Route path="notifications" element={<NotificationsPage />} />
+              <Route path="settings" element={<SettingsDashboard />} />
+            </Route>
+          </Routes>
+        </BrowserRouter>
+      )}
+    </Suspense>
   );
 }
 

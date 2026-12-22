@@ -100,6 +100,23 @@ export default defineConfig({
     // unknown hosts by default). Never enable this in production builds.
     allowedHosts: true,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Split large third-party libraries so no single chunk dominates the
+        // first load on mobile connections.
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('@supabase')) return 'vendor-supabase';
+          if (id.includes('react-router') || id.includes('react-dom') || id.includes('/react/') || id.includes('scheduler')) return 'vendor-react';
+          if (id.includes('lucide-react')) return 'vendor-icons';
+          if (id.includes('date-fns') || id.includes('decimal.js') || id.includes('zustand') || id.includes('clsx') || id.includes('tailwind-merge')) return 'vendor-utils';
+          if (id.includes('react-phone-number-input') || id.includes('libphonenumber-js')) return 'vendor-phone';
+          return 'vendor-misc';
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),
