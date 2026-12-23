@@ -59,9 +59,18 @@ export default async function handler(request: VercelRequest, response: VercelRe
     if (!upstream.ok) {
       const detail = await upstream.text().catch(() => '');
       console.error('[notify] Resend error', upstream.status, detail.slice(0, 300));
+      let providerMessage = '';
+      try {
+        const parsed = JSON.parse(detail) as { message?: unknown };
+        if (typeof parsed.message === 'string') providerMessage = parsed.message.slice(0, 240);
+      } catch {
+        providerMessage = '';
+      }
       return response.status(502).json({
         error: 'EMAIL_SEND_FAILED',
-        message: `Penyedia email menolak permintaan (HTTP ${upstream.status}). Periksa RESEND_API_KEY dan domain pengirim.`,
+        message: providerMessage
+          ? `Resend menolak pengiriman (HTTP ${upstream.status}): ${providerMessage}`
+          : `Penyedia email menolak permintaan (HTTP ${upstream.status}). Periksa RESEND_API_KEY dan domain pengirim.`,
       });
     }
 

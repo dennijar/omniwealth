@@ -92,7 +92,10 @@ dan notifikasi tes.
 
 Batasan jujur: push & email dipicu saat aplikasi terbuka (belum background push
 Web VAPID). Tanpa `RESEND_API_KEY`, email menampilkan pesan "belum
-dikonfigurasi" dan notifikasi in-app tetap jalan.
+dikonfigurasi" dan notifikasi in-app tetap jalan. Selama domain pengirim belum
+diverifikasi di Resend, alamat `onboarding@resend.dev` hanya bisa mengirim ke
+email pemilik akun Resend; verifikasi domain di resend.com/domains untuk
+mengirim ke penerima mana pun.
 
 ---
 
