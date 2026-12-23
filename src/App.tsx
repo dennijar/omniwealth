@@ -151,16 +151,21 @@ function App() {
   const isLoadingAuth = useAuthStore((s) => s.isLoadingAuth);
   const isHydrating = useAuthStore((s) => s.isHydrating);
   const isFirstTimeSetup = useAppStore((s) => s.isFirstTimeSetup);
+  const bankAccountsCount = useFiatStore((s) => s.bankAccounts.length);
+  const assetsCount = useMarketStore((s) => s.assets.length);
 
   if (isLoadingAuth || isHydrating) {
     return <GlobalLoadingScreen />;
   }
 
+  // On a new device, a cloud account that already has data skips onboarding.
+  const needsOnboarding = isFirstTimeSetup && bankAccountsCount === 0 && assetsCount === 0;
+
   return (
     <Suspense fallback={<GlobalLoadingScreen />}>
       {!session ? (
         <LoginScreen />
-      ) : isFirstTimeSetup ? (
+      ) : needsOnboarding ? (
         <OnboardingWizard />
       ) : (
         <BrowserRouter>
