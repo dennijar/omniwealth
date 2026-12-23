@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Check, Eye, EyeOff, HardDrive, Lock, Mail, Shield, User, UserPlus, X } from 'lucide-react';
 import PhoneInput from 'react-phone-number-input';
@@ -25,6 +25,17 @@ export const LoginScreen: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Surface OAuth errors redirected back from Supabase/Google (e.g. access_denied).
+  useEffect(() => {
+    const search = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const description = search.get('error_description') || hash.get('error_description');
+    if (description) {
+      setAuthError(description.replace(/\+/g, ' '));
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
 
   const isSignUp = mode === 'signup';
   const hasLength = password.length >= 8;
@@ -131,7 +142,10 @@ export const LoginScreen: React.FC = () => {
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: window.location.origin },
+        options: {
+          redirectTo: `${window.location.origin}/`,
+          queryParams: { prompt: 'select_account' },
+        },
       });
       if (error) throw error;
     } catch (err) {
