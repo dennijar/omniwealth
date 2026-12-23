@@ -60,7 +60,7 @@ Semua data pasar diambil lewat proxy same-origin **`/api/market`**:
 | Saham AS | Yahoo Finance | `AAPL`, `NVDA`, dst — harga asli USD |
 | Crypto | CoinGecko (fallback Yahoo `SYMBOL-USD`) | Portofolio dikonversi ke IDR |
 | Valas & komoditas | Yahoo Finance | `GC=F`, `CL=F`, `IDR=X`, `EURUSD=X`, dst |
-| Berita | RSS Yahoo Finance, MarketWatch, CNBC, Cointelegraph | Gagal semua → 503 → UI menampilkan feed **SIMULASI** berlabel jelas |
+| Berita | Marketaux API + RSS Yahoo Finance, MarketWatch, CNBC, Cointelegraph | Gagal semua → 503 → UI menampilkan feed **SIMULASI** berlabel jelas |
 
 - `api/market.ts` mendukung batch (`?symbols=A,B,C`), validasi simbol,
   cache 20 detik, dan fallback host Yahoo (`query1` → `query2`).
@@ -162,6 +162,8 @@ src/
 | `VITE_SUPABASE_URL` | client | Kosong = mode lokal. Isi untuk cloud sync. |
 | `VITE_SUPABASE_ANON_KEY` | client | Anon/publishable key Supabase (aman untuk browser karena RLS). |
 | `FINNHUB_API_KEY` | server | Opsional untuk `/api/market?source=finnhub`. |
+| `MARKETAUX_API_KEY` | server | Opsional; menambah berita global + sentimen + simbol di `/api/news`. |
+| `TOKEN_TERMINAL_API_KEY` | server | Opsional; fundamental crypto (rencana `/api/crypto-fundamentals`). |
 | `RESEND_API_KEY` | server | Wajib untuk email notifikasi (`/api/notify`). |
 | `NOTIFY_FROM_EMAIL` | server | Pengirim terverifikasi Resend. |
 
