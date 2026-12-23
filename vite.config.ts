@@ -97,7 +97,7 @@ export default defineConfig(({ mode }) => {
   // Expose server-only secrets from .env.local to the dev API handlers
   // (never prefixed with VITE_, so they are never bundled into the client).
   const env = loadEnv(mode, process.cwd(), "");
-  for (const key of ["MARKETAUX_API_KEY", "RESEND_API_KEY", "TOKEN_TERMINAL_API_KEY", "FINNHUB_API_KEY"]) {
+  for (const key of ["MARKETAUX_API_KEY", "RESEND_API_KEY", "FINNHUB_API_KEY"]) {
     if (env[key] && !process.env[key]) process.env[key] = env[key];
   }
 

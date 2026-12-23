@@ -166,7 +166,6 @@ src/
 | `VITE_SUPABASE_ANON_KEY` | client | Anon/publishable key Supabase (aman untuk browser karena RLS). |
 | `FINNHUB_API_KEY` | server | Opsional untuk `/api/market?source=finnhub`. |
 | `MARKETAUX_API_KEY` | server | Opsional; menambah berita global + sentimen + simbol di `/api/news`. |
-| `TOKEN_TERMINAL_API_KEY` | server | Opsional; fundamental crypto (rencana `/api/crypto-fundamentals`). |
 | `RESEND_API_KEY` | server | Wajib untuk email notifikasi (`/api/notify`). |
 | `NOTIFY_FROM_EMAIL` | server | Pengirim terverifikasi Resend. |
 
