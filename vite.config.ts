@@ -4,7 +4,7 @@ import type { ServerResponse } from "node:http";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -93,7 +93,15 @@ function devApiPlugin(): Plugin {
 }
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  // Expose server-only secrets from .env.local to the dev API handlers
+  // (never prefixed with VITE_, so they are never bundled into the client).
+  const env = loadEnv(mode, process.cwd(), "");
+  for (const key of ["MARKETAUX_API_KEY", "RESEND_API_KEY", "TOKEN_TERMINAL_API_KEY", "FINNHUB_API_KEY"]) {
+    if (env[key] && !process.env[key]) process.env[key] = env[key];
+  }
+
+  return {
   server: {
     host: '0.0.0.0',
     // Allow the Arena/Vercel-style preview hostnames in dev (Vite ≥7 blocks
@@ -242,4 +250,5 @@ export default defineConfig({
       "@": path.resolve(__dirname, "src"),
     },
   },
+  };
 });

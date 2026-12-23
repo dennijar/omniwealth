@@ -6,8 +6,10 @@ type Sentiment = 'bullish' | 'bearish' | 'neutral';
 type NewsItem = {
   id: string;
   title: string;
+  summary?: string;
   source: string;
   url: string;
+  symbols?: string[];
   timeAgo: string;
   publishedAt: string;
   sentiment: Sentiment;
@@ -15,14 +17,33 @@ type NewsItem = {
 
 type Feed = { url: string; source: string; max: number };
 
-// Real, public RSS feeds. No invented headlines: if every feed fails the
-// endpoint answers 503 and the client shows its explicitly-labelled demo feed.
+// Real, public RSS feeds + optional Marketaux API. No invented headlines: if
+// every source fails the endpoint answers 503 and the client shows its
+// explicitly-labelled demo feed.
 const FEEDS: Feed[] = [
-  { url: 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=^GSPC&region=US&lang=en-US', source: 'Yahoo Finance', max: 8 },
-  { url: 'https://feeds.content.dowjones.io/public/rss/mw_topstories', source: 'MarketWatch', max: 6 },
-  { url: 'https://www.cnbc.com/id/100003114/device/rss/rss.html', source: 'CNBC', max: 6 },
-  { url: 'https://cointelegraph.com/rss', source: 'Cointelegraph', max: 5 },
+  { url: 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=^GSPC&region=US&lang=en-US', source: 'Yahoo Finance', max: 6 },
+  { url: 'https://feeds.content.dowjones.io/public/rss/mw_topstories', source: 'MarketWatch', max: 5 },
+  { url: 'https://www.cnbc.com/id/100003114/device/rss/rss.html', source: 'CNBC', max: 5 },
+  { url: 'https://cointelegraph.com/rss', source: 'Cointelegraph', max: 4 },
 ];
+
+interface MarketauxEntity {
+  symbol?: string;
+  name?: string;
+  sentiment_score?: number | null;
+  match_score?: number | null;
+}
+
+interface MarketauxItem {
+  uuid?: string;
+  title?: string;
+  description?: string;
+  snippet?: string;
+  url?: string;
+  source?: string;
+  published_at?: string;
+  entities?: MarketauxEntity[];
+}
 
 const FEED_CACHE_MS = 90_000;
 let feedCache: { expires: number; items: NewsItem[] } | null = null;
@@ -116,6 +137,83 @@ async function fetchFeed(feed: Feed): Promise<NewsItem[]> {
   }
 }
 
+function sentimentFromEntities(entities: MarketauxEntity[] | undefined, title: string): Sentiment {
+  if (!entities || entities.length === 0) return sentimentFromTitle(title);
+  let weighted = 0;
+  let weight = 0;
+  for (const entity of entities) {
+    const score = entity.sentiment_score;
+    if (typeof score !== 'number' || !Number.isFinite(score)) continue;
+    const w = typeof entity.match_score === 'number' && entity.match_score > 0 ? entity.match_score : 1;
+    weighted += score * w;
+    weight += w;
+  }
+  if (weight === 0) return sentimentFromTitle(title);
+  const avg = weighted / weight;
+  if (avg > 0.12) return 'bullish';
+  if (avg < -0.12) return 'bearish';
+  return 'neutral';
+}
+
+async function fetchMarketaux(): Promise<NewsItem[]> {
+  const token = process.env.MARKETAUX_API_KEY;
+  if (!token) return [];
+
+  try {
+    const publishedAfter = new Date(Date.now() - 24 * 60 * 60_000).toISOString().slice(0, 16);
+    const url = new URL('https://api.marketaux.com/v1/news/all');
+    url.searchParams.set('countries', 'us');
+    url.searchParams.set('language', 'en');
+    url.searchParams.set('filter_entities', 'true');
+    url.searchParams.set('limit', '10');
+    url.searchParams.set('published_after', publishedAfter);
+    url.searchParams.set('api_token', token);
+
+    const response = await fetch(url, {
+      headers: { accept: 'application/json', 'user-agent': 'OmniWealth/1.0' },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) {
+      console.warn('[news] Marketaux HTTP', response.status);
+      return [];
+    }
+    const payload = await response.json() as { data?: MarketauxItem[] };
+    const rows = Array.isArray(payload.data) ? payload.data : [];
+
+    return rows.flatMap((item): NewsItem[] => {
+      const title = decodeEntities(item.title ?? '');
+      if (!title) return [];
+      const date = item.published_at ? new Date(item.published_at) : new Date();
+      const validDate = Number.isNaN(date.getTime()) ? new Date() : date;
+      const publishedAt = validDate.toISOString();
+      const summaryRaw = decodeEntities(item.description || item.snippet || '');
+      const summary = summaryRaw.length > 240 ? `${summaryRaw.slice(0, 237).trim()}…` : summaryRaw || undefined;
+      const symbols = [...new Set(
+        (item.entities ?? [])
+          .slice()
+          .sort((a, b) => (b.match_score ?? 0) - (a.match_score ?? 0))
+          .map((e) => (e.symbol ?? '').toUpperCase())
+          .filter((s) => /^[A-Z0-9.-]{1,10}$/.test(s)),
+      )].slice(0, 4);
+
+      return [{
+        id: hashId(`marketaux:${item.uuid ?? title}:${publishedAt}`),
+        title,
+        summary,
+        source: item.source || 'Marketaux',
+        url: /^https?:\/\//.test(item.url ?? '') ? item.url! : '',
+        symbols,
+        timeAgo: timeAgoFrom(validDate),
+        publishedAt,
+        sentiment: sentimentFromEntities(item.entities, title),
+      }];
+    });
+  } catch (error) {
+    console.warn('[news] Marketaux failed:', error instanceof Error ? error.message : error);
+    return [];
+  }
+}
+
 export default async function handler(request: VercelRequest, response: VercelResponse) {
   if (request.method !== 'GET') {
     response.setHeader('Allow', 'GET');
@@ -128,16 +226,20 @@ export default async function handler(request: VercelRequest, response: VercelRe
   }
 
   try {
-    const batches = await Promise.all(FEEDS.map((feed) => fetchFeed(feed)));
+    const [marketaux, ...batches] = await Promise.all([fetchMarketaux(), ...FEEDS.map((feed) => fetchFeed(feed))]);
     const seen = new Set<string>();
     const items: NewsItem[] = [];
-    for (const item of batches.flat()) {
+    for (const item of [...marketaux, ...batches.flat()]) {
       const key = item.title.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
       items.push(item);
     }
-    items.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+    const time = (item: NewsItem) => {
+      const t = new Date(item.publishedAt).getTime();
+      return Number.isNaN(t) ? 0 : t;
+    };
+    items.sort((a, b) => time(b) - time(a));
 
     if (items.length === 0) {
       return response.status(503).json({

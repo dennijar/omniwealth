@@ -38,8 +38,20 @@ function NewsRow({ item }: { item: NewsItemPayload }) {
       <h3 className="mt-1.5 text-[16px] font-semibold leading-snug tracking-[-0.01em] text-ink group-hover:text-white">
         {item.headline}
       </h3>
+      {item.summary && (
+        <p className="mt-1.5 text-[13px] leading-relaxed text-muted">{item.summary}</p>
+      )}
       {item.implication && (
         <p className="mt-1.5 text-[13px] leading-relaxed text-muted">{item.implication}</p>
+      )}
+      {item.watchSymbols.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {item.watchSymbols.map((symbol) => (
+            <span key={symbol} className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-semibold text-muted tabular">
+              {symbol}
+            </span>
+          ))}
+        </div>
       )}
     </>
   );
@@ -87,7 +99,7 @@ export function MarketNews() {
             <h2 className="text-[17px] font-semibold text-ink">Berita pasar</h2>
             <p className="text-[13px] text-muted">
               {mode === 'live'
-                ? 'Yahoo Finance, MarketWatch, CNBC, Cointelegraph'
+                ? 'Marketaux + Yahoo Finance, MarketWatch, CNBC, Cointelegraph'
                 : mode === 'simulated'
                   ? 'Berita contoh — bukan berita nyata'
                   : 'Menghubungkan ke sumber berita…'}

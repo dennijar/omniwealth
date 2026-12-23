@@ -42,6 +42,8 @@ export interface NewsItemPayload {
   watchSymbols: string[];
   /** Original article link (present for real, live news items). */
   url?: string;
+  /** Short excerpt from the provider (Marketaux description/snippet). */
+  summary?: string;
 }
 
 export interface FlashAlert {

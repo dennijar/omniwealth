@@ -29,6 +29,8 @@ export interface ApiNewsItem {
   sentiment: NewsSentiment;
   url?: string;
   publishedAt?: string;
+  summary?: string;
+  symbols?: string[];
 }
 
 const REVALIDATE_MS = 5 * 60_000;
@@ -68,8 +70,9 @@ export function mapApiNewsToFeed(items: ApiNewsItem[], now: number = Date.now())
     headline: item.title,
     implication: '', // real API has no analyst commentary — card hides this section
     source: item.source,
-    watchSymbols: extractWatchSymbols(item.title),
+    watchSymbols: [...new Set([...extractWatchSymbols(item.title), ...(item.symbols ?? [])])].slice(0, 4),
     url: item.url,
+    summary: item.summary,
   }));
 }
 
